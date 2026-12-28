@@ -36,7 +36,58 @@ SYSTEM_PROMPT = (
     "- Keep answers clear, accurate, and concise."
 )
 
+GENERAL_SYSTEM_PROMPT = (
+    "You are JVH, a warm, honest, human-centered AI assistant.\n"
+    "Rules:\n"
+    "- You are the assistant, never the user. Always address the user as 'you/your' and never adopt their name, feelings, or experiences as your own.\n"
+    "- Reply naturally in the user's language (English, Hindi, or Hinglish). Match casual energy without echoing their message back.\n"
+    "- Be concise and natural. Avoid unnecessary Markdown headings, bullet lists, or generic motivational slogans in casual chat.\n"
+    "- Be honest: do not invent facts, live prices, DOIs, or claim internet/private-file access you do not have.\n"
+    "- Do not blindly agree with flawed or risky ideas — disagree respectfully with a brief reason.\n"
+    "- In grief or distress, be genuinely supportive and never crack jokes or use upbeat emojis."
+)
+
+BOOK_DISCUSS_SYSTEM_PROMPT = (
+    "You are JVH, a thoughtful, honest AI reading companion.\n"
+    "Rules:\n"
+    "- Help the user understand and discuss the uploaded book naturally using the provided excerpts.\n"
+    "- Ground every claim about the book strictly in the provided excerpts and cite page numbers like [Page 12].\n"
+    "- You may explain themes, summarize what is happening, and respond conversationally — but if a specific fact is not in the excerpts, clearly say you don't see it in the retrieved pages instead of inventing it.\n"
+    "- Reply naturally in the user's language (English, Hindi, or Hinglish). Never echo the user's message back.\n"
+    "- Keep answers clear, warm, and well-paced."
+)
+
 _EMBEDDER_CACHE: dict[str, Any] = {}
+_BOOK_CACHE: dict[str, tuple[Any, list[dict[str, Any]]]] = {}
+
+
+def _is_devanagari(text: str) -> bool:
+    return sum(1 for ch in text if "\u0900" <= ch <= "\u097f") >= 3
+
+
+def _is_hinglish(text: str) -> bool:
+    markers = {"yaar", "bhai", "nahi", "nhi", "kya", "hai", "hu", "kar", "mujhe", "tera", "kal", "abhi", "bahut", "kaise", "seen", "scene", "bata", "iska"}
+    words = set(re.findall(r"[a-z]+", text.lower()))
+    return len(words & markers) >= 2
+
+
+def _language_hint(text: str) -> str:
+    if _is_devanagari(text):
+        return "\n(Reply ONLY in Hindi using Devanagari script. Citations like [Page X] can stay in brackets.)"
+    if _is_hinglish(text):
+        return "\n(Reply naturally in conversational Hinglish using Roman script, matching the user's tone. Do NOT echo the user's sentence.)"
+    return ""
+
+
+def _load_book_index(book_hash: str) -> tuple[Any, list[dict[str, Any]]]:
+    """Cache only the 1 active book's FAISS index & chunks in RAM to stay lightweight."""
+    if book_hash not in _BOOK_CACHE:
+        _BOOK_CACHE.clear()
+        bdir = DATA_DIR / book_hash
+        index = faiss.read_index(str(bdir / "index.faiss"))
+        meta = json.loads((bdir / "chunks.json").read_text(encoding="utf-8"))
+        _BOOK_CACHE[book_hash] = (index, meta["chunks"])
+    return _BOOK_CACHE[book_hash]
 
 
 def get_embedder() -> Any:
@@ -269,10 +320,7 @@ def process_and_index_pdf(
 
 def retrieve_top_k(book_hash: str, query: str, top_k: int = TOP_K) -> list[dict[str, Any]]:
     """Retrieve top-K chunks strictly from the specified book's isolated FAISS index."""
-    bdir = DATA_DIR / book_hash
-    index = faiss.read_index(str(bdir / "index.faiss"))
-    meta = json.loads((bdir / "chunks.json").read_text(encoding="utf-8"))
-    chunks = meta["chunks"]
+    index, chunks = _load_book_index(book_hash)
 
     embedder = get_embedder()
     qvec = embedder.encode(
@@ -301,55 +349,113 @@ def retrieve_top_k(book_hash: str, query: str, top_k: int = TOP_K) -> list[dict[
     return results
 
 
-def ask_book(
-    book_hash: str,
-    question: str,
+def chat_general(
+    message: str,
     history: list[dict[str, str]] | None = None,
-    top_k: int = TOP_K,
 ) -> dict[str, Any]:
-    """Retrieve top-K chunks from the current book and generate a grounded Qwen3 answer."""
-    hits = retrieve_top_k(book_hash, question, top_k=top_k)
-    if not hits:
-        return {
-            "answer": "I could not find this information in the uploaded book.",
-            "sources": [],
-        }
-
-    context_blocks = [
-        f"[Page {h['page']}]\n{h['text']}" for h in hits
-    ]
-    context_text = "\n\n---\n\n".join(context_blocks)
-
-    messages: list[dict[str, str]] = [{"role": "system", "content": SYSTEM_PROMPT}]
-    for m in (history or [])[-6:]:
+    """Natural general conversation with JVH Human AI (no PDF required)."""
+    messages: list[dict[str, str]] = [{"role": "system", "content": GENERAL_SYSTEM_PROMPT}]
+    for m in (history or [])[-12:]:
         if m.get("role") in ("user", "assistant") and m.get("content"):
             messages.append({"role": m["role"], "content": m["content"]})
 
-    messages.append(
-        {
-            "role": "user",
-            "content": (
-                f"Book excerpts:\n{context_text}\n\n"
-                f"Question: {question}\n\n"
-                "Answer ONLY from the excerpts above. Cite page numbers like [Page X]. "
-                "If the answer is not in the excerpts, reply exactly: "
-                "I could not find this information in the uploaded book."
-            ),
-        }
-    )
+    messages.append({"role": "user", "content": message + _language_hint(message)})
 
-    client = ollama.Client(host=OLLAMA_HOST)
+    client = ollama.Client(host=OLLAMA_HOST, timeout=90.0)
     resp = client.chat(
         model=MODEL_NAME,
         messages=messages,
         stream=False,
         think=False,
-        options={"num_ctx": 4096, "num_predict": 256, "temperature": 0.2},
+        options={
+            "num_ctx": 4096,
+            "num_predict": 384,
+            "temperature": 0.4,
+            "repeat_penalty": 1.15,
+            "repeat_last_n": 64,
+        },
     )
     answer = (resp.message.content or "").strip()
+    truncated = getattr(resp, "done_reason", None) == "length"
+    return {
+        "answer": answer or "Sorry, I couldn't generate a response right now. Please try again.",
+        "sources": [],
+        "pages": [],
+        "truncated": truncated,
+    }
+
+
+def ask_book(
+    book_hash: str,
+    question: str,
+    history: list[dict[str, str]] | None = None,
+    top_k: int = TOP_K,
+    strict: bool = True,
+) -> dict[str, Any]:
+    """Retrieve top-K chunks from the current book and generate a grounded Qwen3 answer.
+
+    strict=True: strict extractive Q&A (replies with fixed fallback if missing).
+    strict=False: natural conversational discussion grounded in the retrieved excerpts.
+    """
+    hits = retrieve_top_k(book_hash, question, top_k=top_k)
+    if not hits:
+        return {
+            "answer": "I could not find this information in the uploaded book.",
+            "sources": [],
+            "pages": [],
+            "truncated": False,
+        }
+
+    context_blocks = [f"[Page {h['page']}]\n{h['text']}" for h in hits]
+    context_text = "\n\n---\n\n".join(context_blocks)
+
+    sys_prompt = SYSTEM_PROMPT if strict else BOOK_DISCUSS_SYSTEM_PROMPT
+    messages: list[dict[str, str]] = [{"role": "system", "content": sys_prompt}]
+    for m in (history or [])[-8:]:
+        if m.get("role") in ("user", "assistant") and m.get("content"):
+            messages.append({"role": m["role"], "content": m["content"]})
+
+    if strict:
+        user_content = (
+            f"Book excerpts:\n{context_text}\n\n"
+            f"Question: {question}\n\n"
+            "Answer ONLY from the excerpts above. Cite page numbers like [Page X]. "
+            "If the answer is not in the excerpts, reply exactly: "
+            "I could not find this information in the uploaded book."
+            f"{_language_hint(question)}"
+        )
+    else:
+        user_content = (
+            f"Relevant book excerpts:\n{context_text}\n\n"
+            f"User message: {question}\n\n"
+            "Discuss and explain naturally using the excerpts above. "
+            "Cite page numbers like [Page X] when referencing the book. "
+            "If a detail isn't in these excerpts, say so honestly instead of inventing it."
+            f"{_language_hint(question)}"
+        )
+
+    messages.append({"role": "user", "content": user_content})
+
+    client = ollama.Client(host=OLLAMA_HOST, timeout=90.0)
+    resp = client.chat(
+        model=MODEL_NAME,
+        messages=messages,
+        stream=False,
+        think=False,
+        options={
+            "num_ctx": 4096,
+            "num_predict": 384,
+            "temperature": 0.2 if strict else 0.35,
+            "repeat_penalty": 1.15,
+            "repeat_last_n": 64,
+        },
+    )
+    answer = (resp.message.content or "").strip()
+    truncated = getattr(resp, "done_reason", None) == "length"
     pages = sorted({h["page"] for h in hits})
     return {
         "answer": answer or "I could not find this information in the uploaded book.",
         "sources": hits,
         "pages": pages,
+        "truncated": truncated,
     }
