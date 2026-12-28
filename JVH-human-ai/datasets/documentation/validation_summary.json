@@ -1,0 +1,39 @@
+{
+  "total_records": 82,
+  "invalid_jsonl_lines": 0,
+  "missing_required_fields": 0,
+  "missing_source_or_license_or_consent": 0,
+  "exact_duplicates": 0,
+  "near_duplicates_count": 0,
+  "near_duplicates": [],
+  "pii_hits_count": 0,
+  "pii_hits": [],
+  "train_val_input_leakage": 0,
+  "train_val_group_leakage": 0,
+  "heldout_test_leakage_count": 0,
+  "heldout_test_leakage_ids": [],
+  "unreviewed_in_sft_candidates": 20,
+  "unreviewed_in_pref_candidates": 20,
+  "by_category": {
+    "emotional_intelligence": 22,
+    "hallucination_prevention": 14,
+    "rag_grounding": 12,
+    "natural_hinglish": 7,
+    "human_conversation": 6,
+    "creative_writing": 6,
+    "memory_corrections": 5,
+    "active_listening": 4,
+    "human_preference": 3,
+    "book_discussions": 3
+  },
+  "by_language": {
+    "en": 67,
+    "hinglish": 11,
+    "hi": 4
+  },
+  "by_split": {
+    "train_candidate": 58,
+    "validation": 24
+  },
+  "training_ready": false
+}

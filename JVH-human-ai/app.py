@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import streamlit as st
 
+from continuation import ContinuationState
+from memory import SessionMemory
 from rag import ask_book, chat_general, compute_hash, process_and_index_pdf
 
 st.set_page_config(
@@ -54,11 +56,15 @@ if "book_style" not in st.session_state:
     st.session_state["book_style"] = "Discuss (Natural)"
 if "uploader_key" not in st.session_state:
     st.session_state["uploader_key"] = 0
+if "cont_state" not in st.session_state:
+    st.session_state["cont_state"] = ContinuationState()
+if "memory" not in st.session_state:
+    st.session_state["memory"] = SessionMemory(user_id="local_ui_session")
 
 with st.sidebar:
     st.subheader("Chat Controls")
 
-    mode_options = ["Normal Chat", "PDF Chat"]
+    mode_options = ["Normal Chat", "PDF Chat", "Writing Coach"]
     if st.session_state["chat_mode"] not in mode_options:
         st.session_state["chat_mode"] = "Normal Chat"
     selected_mode = st.radio(
@@ -66,7 +72,7 @@ with st.sidebar:
         mode_options,
         index=mode_options.index(st.session_state["chat_mode"]),
         horizontal=True,
-        help="Chat freely without a PDF, or discuss an uploaded PDF book.",
+        help="Chat freely, discuss an uploaded PDF book, or explore your own book with Guided Writing Coach.",
     )
     st.session_state["chat_mode"] = selected_mode
 
@@ -95,6 +101,8 @@ with st.sidebar:
                 st.session_state["active_book_info"] = info
                 st.session_state["chat_mode"] = "PDF Chat"
                 st.session_state["messages"] = []
+                st.session_state["cont_state"].reset(active_doc_id=info["book_hash"])
+                st.session_state["memory"].set_active_book(info["book_hash"])
                 bar.empty()
                 status.empty()
                 st.success(
@@ -126,12 +134,38 @@ with st.sidebar:
             st.session_state["active_book_hash"] = None
             st.session_state["active_book_info"] = None
             st.session_state["chat_mode"] = "Normal Chat"
+            st.session_state["cont_state"].reset(active_doc_id=None)
+            st.session_state["memory"].set_active_book(None)
             st.session_state["uploader_key"] += 1
+            st.rerun()
+
+    st.divider()
+    with st.expander("Memory (Opt-in)", expanded=False):
+        mem: SessionMemory = st.session_state["memory"]
+        persist = st.checkbox(
+            "Save preferences on this device",
+            value=mem.persistent_enabled,
+            help="Off by default (session-only). When on, confirmed preferences stay local in data/memory/.",
+        )
+        mem.persistent_enabled = persist
+        if mem.preferences:
+            for k, v in sorted(mem.preferences.items()):
+                col_a, col_b = st.columns([3, 1])
+                col_a.caption(f"**{k}:** {v}")
+                if col_b.button("✕", key=f"forget_{k}"):
+                    mem.forget(k)
+                    st.rerun()
+        else:
+            st.caption("No confirmed facts saved yet.")
+        if st.button("Forget all memory", use_container_width=True):
+            mem.forget_all()
             st.rerun()
 
     st.divider()
     if st.button("Clear chat", use_container_width=True):
         st.session_state["messages"] = []
+        st.session_state["cont_state"].reset(active_doc_id=st.session_state["active_book_hash"])
+        st.session_state["memory"].clear_session()
         st.rerun()
 
 # Header & active mode pill
@@ -140,11 +174,17 @@ use_pdf = (
     st.session_state["chat_mode"] == "PDF Chat"
     and st.session_state["active_book_hash"] is not None
 )
+is_writing_coach = st.session_state["chat_mode"] == "Writing Coach"
 if use_pdf and st.session_state["active_book_info"]:
     fname = st.session_state["active_book_info"]["filename"]
     style_lbl = st.session_state["book_style"]
     st.markdown(
         f'<span class="mode-pill">PDF Chat &bull; {fname} &bull; {style_lbl}</span>',
+        unsafe_allow_html=True,
+    )
+elif is_writing_coach:
+    st.markdown(
+        '<span class="mode-pill">Writing Coach &bull; Guided Book &amp; Story Exploration</span>',
         unsafe_allow_html=True,
     )
 else:
@@ -200,17 +240,27 @@ if user_prompt:
                         user_prompt,
                         history=history_slice,
                         strict=strict_flag,
+                        state=st.session_state["cont_state"],
+                        memory=st.session_state["memory"],
                     )
             else:
                 with st.spinner("Thinking..."):
-                    res = chat_general(user_prompt, history=history_slice)
+                    res = chat_general(
+                        user_prompt,
+                        history=history_slice,
+                        state=st.session_state["cont_state"],
+                        memory=st.session_state["memory"],
+                        writing_coach=is_writing_coach,
+                    )
 
             st.markdown(res["answer"])
             if res.get("truncated"):
                 st.caption("⚠️ Reply reached the token limit — ask 'continue' to see more.")
             if res.get("sources"):
-                pages_str = ", ".join(str(p) for p in res.get("pages", []))
-                st.caption(f"Source pages: {pages_str}")
+                ret_str = ", ".join(str(p) for p in res.get("retrieved_pages", res.get("pages", [])))
+                cit_list = res.get("cited_pages", [])
+                cit_str = ", ".join(str(p) for p in cit_list) if cit_list else "none"
+                st.caption(f"Cited pages: {cit_str} • Retrieved pages: {ret_str}")
                 with st.expander("View retrieved passages"):
                     for s in res["sources"]:
                         st.markdown(f"**Page {s['page']}** (score: `{s['score']}`)")
