@@ -1,0 +1,14 @@
+[
+  {
+    "file": "evaluations/datasets/chat_heldout_test.jsonl",
+    "rows": 50,
+    "sha256_16": "203e622528862647",
+    "locked": true
+  },
+  {
+    "file": "evaluations/datasets/rag_heldout_test.jsonl",
+    "rows": 50,
+    "sha256_16": "30b297b9b971bc1d",
+    "locked": true
+  }
+]
