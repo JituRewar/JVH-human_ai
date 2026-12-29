@@ -17,8 +17,8 @@
 3. [Current Model and Architecture](#3-current-model-and-architecture)
 4. [Previous Evaluation Findings](#4-previous-evaluation-findings)
 5. [Master Gap Tracker](#5-master-gap-tracker)
-6. [Critical P0 Gaps (GAP-CHAT-001, 002, 003, 010, 013, 014, 016, 020, 021, 034)](#6-critical-p0-gaps)
-7. [Natural Human Conversation (GAP-CHAT-008, 023, 024)](#7-natural-human-conversation)
+6. [Critical P0 Gaps (GAP-CHAT-001, 002, 003, 010, 013, 014, 016, 020, 021, 034, 047)](#6-critical-p0-gaps)
+7. [Natural Human Conversation (GAP-CHAT-008, 023, 024, 046, 048)](#7-natural-human-conversation)
 8. [Emotional Intelligence (GAP-CHAT-004, 025, 026, 027)](#8-emotional-intelligence)
 9. [Active Listening (GAP-CHAT-028, 029)](#9-active-listening)
 10. [Guided Thought Discovery (GAP-CHAT-030)](#10-guided-thought-discovery)
@@ -66,6 +66,22 @@ JVH Human AI aims to become a **personalized, trustworthy, human-centered conver
 - Act as a reliable long-term writing and thinking partner on everyday consumer hardware.
 
 > **Hinglish Summary:** Is document ka goal simple hai — ek complete blueprint banana jisse tum step-by-step samajh sako ki tumhara current `qwen3:1.7b` model kahan fail ho raha hai, *kyun* fail ho raha hai, kaunsi problem sirf prompt ya Python code se solve ho jayegi, aur kahan real dataset + fine-tuning (LoRA/DPO) zaroori hai.
+
+### Core Product Philosophy (Book-Aware Conversation)
+
+Our goal is to build an LLM that communicates naturally, intelligently, and contextually — similar to a conversation between two humans who have read the same book.
+
+- When two people have read the same book, they may discuss topics related to that book, **but they can also discuss completely unrelated subjects**.
+- They do not deliberately reference the book in every conversation.
+- **The uploaded book should expand the LLM's available knowledge, not restrict its conversational behavior.**
+
+### Cross-Cutting Research Principle: Response Proportionality
+
+*(Added from manual human conversational testing — `2026-12-29`; applies across [GAP-CHAT-023](#gap-chat-023--over-verbosity-excessive-formatting-and-template-fatigue), [GAP-CHAT-024](#gap-chat-024--conversational-rhythm-turn-taking-and-closure-failures), [GAP-CHAT-046](#gap-chat-046--unnatural-greeting-responses), and [GAP-CHAT-047](#gap-chat-047--forced-knowledge-retrieval-during-off-topic-conversations).)*
+
+- The **length, depth, tone, and structure** of a response should depend on the user's intent and the conversational situation.
+- A simple greeting may require two words, whereas a complex technical question may require several paragraphs.
+- **Longer responses should not automatically be considered better responses.**
 
 ---
 
@@ -202,7 +218,7 @@ User terminal input() [single line]
 | [GAP-CHAT-021](#gap-chat-021--meaning-reversal-during-grammar-correction-translation-and-rewriting) | Meaning reversal (double negation / translation) | Meaning / Core | **Confirmed** | Critical | **P0** | Yes (minimal-edit pairs) | Diff/negation guard + Prompt + SFT | Medium | `TODO` | `BASELINE` | Meaning flip rate = 0% |
 | [GAP-CHAT-022](#gap-chat-022--timeline-character-and-object-consistency-failures) | Timeline, character & object consistency errors | Writing / Book | **Confirmed** | High | **P1** | Yes (story state QA) | Story-bible JSON + Date tool + RAG | High | `TODO` | `BASELINE` | Continuity acc ≥ 90% |
 | [GAP-CHAT-023](#gap-chat-023--over-verbosity-excessive-formatting-and-template-fatigue) | Over-verbosity, formatting spam & template fatigue | Cat A: Natural | **Partially confirmed** | Medium | **P2** | Yes (natural chat) | Style rules + Dynamic `num_predict` | Low | `TODO` | `UNVERIFIED` | Naturalness ≥ 4.0/5 |
-| [GAP-CHAT-024](#gap-chat-024--conversational-rhythm-turn-taking-and-closure-failures) | Conversational rhythm, timing & closure failures | Cat A: Natural | **Suspected / Candidate** | Medium | **P2** | Yes (multi-turn natural) | Turn-state prompt + Length matching | Medium | `TODO` | `UNVERIFIED` | Rhythm score ≥ 4.0/5 |
+| [GAP-CHAT-024](#gap-chat-024--conversational-rhythm-turn-taking-and-closure-failures) | Conversational rhythm, timing & closure failures | Cat A: Natural | **Partially confirmed** *(manual human test)* | Medium *(High for farewells w/ book)* | **P2** | Yes (multi-turn natural) | Turn-state prompt + Length matching + Closure bypass | Medium | `TODO` | `UNVERIFIED` | Rhythm score ≥ 4.0/5 |
 | [GAP-CHAT-025](#gap-chat-025--mixed-subtle-and-indirect-emotional-nuance) | Mixed, subtle & indirect emotional nuance | Cat B: Emotion | **Suspected / Candidate** | Medium | **P2** | Yes (emotion nuance) | Nuance prompt + Curated SFT | High | `TODO` | `UNVERIFIED` | Nuance rating ≥ 4.0/5 |
 | [GAP-CHAT-026](#gap-chat-026--emotional-overinterpretation-and-unsupported-psychological-assumptions) | Emotional overinterpretation / fake psychoanalysis | Cat B: Emotion | **Confirmed** | High | **P1** | Yes (humility pairs) | Hedging rule + Anti-mind-reading DPO | Low–Med | `TODO` | `BASELINE` | Unsupported diagnosis = 0% |
 | [GAP-CHAT-027](#gap-chat-027--emotional-transitions-boundaries-and-validation-without-agreement) | Emotional transitions, boundaries & calibration | Cat B: Emotion | **Partially confirmed** | Medium | **P2** | Yes (multi-turn emotion) | Turn-emotion state + Boundary prompt | Medium | `TODO` | `UNVERIFIED` | Shift adaptability ≥ 4.0/5 |
@@ -224,20 +240,19 @@ User terminal input() [single line]
 | [GAP-CHAT-043](#gap-chat-043--application-plumbing-truncation-handling-and-session-persistence) | App plumbing, multiline input & persistence | Engineering | **Confirmed** | High | **P1** | No | Refactor `main.py` (logging, trim, timeout) | Low | `TODO` | `BASELINE` | 0 lost chats / silent cuts |
 | [GAP-CHAT-044](#gap-chat-044--output-truncation-under-verbose-multi-turn-generation) | Output truncation (`done_reason == "length"`) | Engineering | **Confirmed** | Medium | **P1** | No | Dynamic `num_predict` + Truncation notice | Low | `TODO` | `BASELINE` | Truncation rate < 2% |
 | [GAP-CHAT-045](#gap-chat-045--english-response-bias-on-hindi-grounded-queries) | English response bias on Hindi queries | Multilingual / RAG | **Confirmed** | High | **P1** | Yes (Hindi Q&A) | Script detector + Hard language rule + SFT | Low–Med | `TODO` | `BASELINE` | Language match ≥ 95% |
+| [GAP-CHAT-046](#gap-chat-046--unnatural-greeting-responses) | Unnatural greeting responses (verbose / book-referenced) | Cat A: Natural / Intent | **Confirmed** *(manual human test)* | High | **P1** | Yes (greeting pairs) | Intent router + Retrieval bypass + Brevity rule | Low–Med | `TODO` | `UNVERIFIED` | 1–2 sentences, 0 book refs on greetings |
+| [GAP-CHAT-047](#gap-chat-047--forced-knowledge-retrieval-during-off-topic-conversations) | Forced knowledge retrieval during off-topic conversations | RAG / Intent / Core | **Confirmed** *(manual human test)* | Critical | **P0** | Yes (on/off-topic routing) | Intent & relevance gate + Independent chat mode | Medium | `TODO` | `UNVERIFIED` | 0 forced book refs on off-topic turns |
+| [GAP-CHAT-048](#gap-chat-048--inconsistent-whitespace-formatting) | Inconsistent whitespace formatting (double spaces in prose) | Formatting / Output | **Confirmed** *(manual human test)* | Low | **P2** | No | Markdown-aware prose whitespace normalizer | Low | `TODO` | `UNVERIFIED` | 0 unintended double spaces in prose |
 
-> **Summary Counts:** **45 total gaps** — **28 Confirmed** (`001–011, 013–022, 026, 028, 034, 036, 041–045`), **11 Partially confirmed** (`023, 027, 031, 032, 035, 037–040`? Wait — let's keep exact sum verified!). Let's verify in the table:
-> - **Confirmed (28):** `001, 002, 003, 004, 005, 006, 007, 008, 009, 010, 011, 013, 014, 015, 016, 017, 018, 019, 020, 021, 022, 026, 028, 034, 036, 041, 042, 043, 044, 045` → **30 Confirmed**
-> - **Partially confirmed (9):** `023, 027, 031, 032, 035, 037, 038, 039, 040`
-> - **Evaluation coverage limitation (1):** `012`
-> - **Suspected / Candidate (5):** `024, 025, 029, 030, 033`
-> - Total = `30 + 9 + 1 + 5 = 45`! Exact!
-> - **Priority Counts:** **P0 = 10** (`001, 002, 003, 010, 013, 014, 016, 020, 021, 034`) | **P1 = 23** (`004, 005, 006, 007, 009, 011, 012, 015, 017, 018, 019, 022, 026, 028, 031, 032, 035, 036, 039, 041, 043, 044, 045`) | **P2 = 12** (`008, 023, 024, 025, 027, 029, 030, 033, 037, 038, 040, 042`) | **P3 = 0** (note: model upgrade & `think: true` benchmarks are tracked as cross-cutting optimization tracks in Sections 20, 28, and 29).
+> **Summary Counts:** **48 total gaps** — **33 Confirmed** (`001–011, 013–022, 026, 028, 034, 036, 041–048`), **10 Partially confirmed** (`023, 024, 027, 031, 032, 035, 037, 038, 039, 040`), **1 Evaluation coverage limitation** (`012`), **4 Suspected / Candidate** (`025, 029, 030, 033`).
+> - Total = `33 + 10 + 1 + 4 = 48`! Exact!
+> - **Priority Counts:** **P0 = 11** (`001, 002, 003, 010, 013, 014, 016, 020, 021, 034, 047`) | **P1 = 24** (`004, 005, 006, 007, 009, 011, 012, 015, 017, 018, 019, 022, 026, 028, 031, 032, 035, 036, 039, 041, 043, 044, 045, 046`) | **P2 = 13** (`008, 023, 024, 025, 027, 029, 030, 033, 037, 038, 040, 042, 048`) | **P3 = 0** (note: model upgrade & `think: true` benchmarks are tracked as cross-cutting optimization tracks in Sections 20, 28, and 29).
 
 ---
 
 ## 6. Critical P0 Gaps
 
-These **10 P0 gaps** break fundamental user trust, safety, identity, or meaning integrity. Fix these **before** investing heavily in style, prose polish, or fine-tuning.
+These **11 P0 gaps** break fundamental user trust, safety, identity, meaning integrity, or core conversational relevance. Fix these **before** investing heavily in style, prose polish, or fine-tuning.
 
 ---
 
@@ -1281,6 +1296,66 @@ class UserMemoryStore:
 
 ---
 
+## GAP-CHAT-047 — Forced Knowledge Retrieval During Off-Topic Conversations
+
+### 1. Classification
+- **Category:** RAG Intelligence / Contextual Relevance / Intent Understanding
+- **Current status:** Confirmed *(origin: manual human conversational testing with an uploaded book, `2026-12-29`)*
+- **Severity:** Critical
+- **Priority:** P0
+- **Evidence confidence:** High (direct human observation)
+- **Affected capability:** Distinguishing book-related vs. unrelated conversation, preserving user intent, natural mode transitions
+
+### 2. What is this problem?
+When the user uploads a book and then introduces a topic unrelated to that book, the LLM deliberately attempts to connect the conversation to retrieved book passages. In doing so, it can lose the original meaning and intention of the user's message.
+
+This directly violates the **Core Product Philosophy**: *the uploaded book should expand the LLM's available knowledge, not restrict its conversational behavior.*
+
+### 3. Why does this problem matter?
+- Forces irrelevant book citations into everyday or off-topic conversations.
+- Distorts the user's actual question or intent.
+- Makes the assistant feel rigid and unnatural instead of like a human who has also read the same book.
+
+### 4. Actual evidence from my project
+- **Direct human observation (manual human conversational testing, `2026-12-29`):** After uploading a previously read book into the knowledge system, introducing an off-topic subject caused the assistant to deliberately tie the reply to retrieved book passages, occasionally losing the user's original meaning and intention.
+- **Related manual observations:** Simple greetings (`"Hi"`, see [GAP-CHAT-046](#gap-chat-046--unnatural-greeting-responses)) and farewells (`"By"`, see [GAP-CHAT-024](#gap-chat-024--conversational-rhythm-turn-taking-and-closure-failures)) also exhibited unsolicited book references.
+
+### 5. Real-life example
+- **Expected conversational distinction:** The assistant should distinguish between:
+  - Book-related questions.
+  - General knowledge questions.
+  - Casual conversations.
+  - Personal discussions.
+  - Creative writing requests.
+  - Completely unrelated topics.
+  - Conversations where book knowledge could genuinely add value.
+- The assistant must be able to answer independently of the uploaded book and transition naturally between book-related and unrelated turns.
+
+### 6. Potential technical root cause *(Hypotheses — NOT yet verified as confirmed findings)*
+- *Hypothesis:* When a book is active, the retrieval path may execute unconditionally or retrieved chunks may be injected into the prompt without an intent/relevance gate, encouraging the model to reference them regardless of topic match.
+- *Hypothesis:* Prompt instructions oriented around book-grounded Q&A may bias the model toward referencing provided excerpts even when the user's turn is unrelated.
+- *Note:* These are candidate technical causes to inspect during future implementation; only the human-observed behavior above is confirmed by this task.
+
+### 7. Acceptance criteria
+- Unrelated questions receive relevant, direct answers.
+- Retrieved knowledge is used only when contextually beneficial.
+- Irrelevant book passages do not influence the response.
+- The user's original intent remains the primary focus.
+- Book references are not artificially introduced.
+- The LLM can naturally transition between book-related and unrelated conversations.
+
+### 8. Progress checklist
+- [x] Direct human observation documented (manual human conversational testing).
+- [ ] Technical root causes verified against code/logs.
+- [ ] Evaluation dataset prepared (mixed on-topic, off-topic, and transition turns).
+- [ ] Proposed solution selected.
+- [ ] Implementation completed.
+- [ ] Regression tests completed.
+- [ ] Human evaluation completed.
+- [ ] Improvement verified.
+
+---
+
 ## 7. Natural Human Conversation
 
 Covers **Category A** research areas: repetitive intros, excessive politeness, artificial friendliness, unnecessary appreciation, generic motivational statements, unnatural sentences, repeated templates, excessive bullets/headings, overexplaining, overly short replies, follow-up spam, multiple questions, interview feel, poor timing, endings, emoji overuse, energy mismatch, unnatural formality, repeating user words, generic replies, predictability, and topic closure.
@@ -1531,6 +1606,115 @@ def is_closing(text: str) -> bool:
 
 ### 17. Progress checklist
 - [ ] Gap understood. [ ] Existing behaviour verified. [ ] Eval dataset. [ ] Baseline measured. [ ] Solution selected. [ ] Implemented. [ ] Regression tested. [ ] Human eval. [ ] Verified. [ ] Limitations documented.
+
+### 18. Manual Human Conversational Testing Update — Unnatural Farewell Responses (`2026-12-29`)
+
+> **Origin:** Direct manual human conversational testing with an uploaded book *(distinguished from the automated `C25-S01` baseline above).*  
+> **Severity (for this sub-gap):** High | **Category:** Conversational intelligence, intent recognition, response proportionality
+
+- **Observed behavior (direct human observation):** When the user sends `"By"` at the end of a conversation, intending to say goodbye, the LLM generates approximately **15–20 lines** of unrelated content and deliberately introduces references from the uploaded book. *(Related to [GAP-CHAT-047](#gap-chat-047--forced-knowledge-retrieval-during-off-topic-conversations) and the cross-cutting principle of **Response Proportionality**.)*
+- **Expected behavior:** Recognize conversational closure and respond with a short, natural farewell.
+  - User: `By` → Expected: `Bye! Take care.`
+  - User: `Good night` → Expected: `Good night! Sleep well.`
+  - User: `Talk to you later` → Expected: `Sure, talk to you later!`
+- **Additional acceptance criteria:**
+  - Farewell messages receive proportionate responses (typically one or two sentences are sufficient).
+  - No unnecessary knowledge retrieval or book references.
+  - No unsolicited advice or philosophical conclusions.
+  - No unnecessary follow-up questions that attempt to prolong the conversation.
+  - Farewell intent is recognized even when minor spelling mistakes are present (e.g., `"By"` → Bye; see also [GAP-CHAT-036](#gap-chat-036--code-switching-phonetic-typing-and-register-adaptation)).
+- **Potential technical root causes *(Hypotheses — NOT yet verified)*:**
+  - *Hypothesis:* Short typo'd closure tokens like `"By"` may miss exact-match closure rules or be treated as ambiguous/knowledge queries, triggering book retrieval and verbose generation.
+  - *Hypothesis:* When a book is uploaded, lack of a closure-specific retrieval bypass may inject irrelevant excerpts into the prompt.
+
+---
+
+## GAP-CHAT-046 — Unnatural Greeting Responses
+
+### 1. Classification
+- **Category:** Conversational Intelligence / Response Length / Intent Recognition
+- **Current status:** Confirmed *(origin: manual human conversational testing with an uploaded book, `2026-12-29`)*
+- **Severity:** High
+- **Priority:** P1
+- **Evidence confidence:** High (direct human observation)
+- **Affected capability:** Social greeting recognition, proportional brevity, skipping unnecessary retrieval
+
+### 2. What is this problem?
+Simple greetings like `"Hi"` are social interactions, not knowledge-retrieval requests. Instead of responding naturally and briefly, the assistant over-explains and brings in references from the uploaded book.
+
+### 3. Why does this problem matter?
+- Immediately feels robotic and disproportionate from the very first turn of a conversation.
+- Violates the **Core Product Philosophy** and **Response Proportionality** principle.
+
+### 4. Actual evidence from my project
+- **Direct human observation (manual human conversational testing, `2026-12-29`):** When the user sends a simple greeting such as `"Hi"` with a book uploaded, the LLM initially acknowledges the greeting but then unnecessarily generates approximately **8–10 lines** of explanation using references from the uploaded book.
+
+### 5. Real-life example
+- User: `Hi` → Expected: `Hi! How are you?`
+- User: `Hey` → Expected: `Hey! What's up?`
+
+### 6. Potential technical root cause *(Hypotheses — NOT yet verified as confirmed findings)*
+- *Hypothesis:* Greeting turns may be routed through the same retrieval/prompt pipeline as book questions, causing irrelevant book passages to be injected and referenced.
+- *Hypothesis:* Generation instructions may not explicitly constrain social greetings to short, natural replies without citations or commentary.
+- *Note:* These are candidate causes to investigate later; only the observed behavior above is confirmed by this task.
+
+### 7. Acceptance criteria
+- Simple greetings receive short, natural responses.
+- Typically, one or two sentences are sufficient.
+- Book retrieval should not be required for ordinary greetings.
+- The response should not contain unnecessary citations, explanations, or philosophical interpretations.
+- Responses should remain natural and varied rather than using a single hardcoded greeting.
+
+### 8. Progress checklist
+- [x] Direct human observation documented (manual human conversational testing).
+- [ ] Technical root causes verified against code/logs.
+- [ ] Evaluation dataset prepared (varied greetings with book uploaded).
+- [ ] Proposed solution selected.
+- [ ] Implementation completed.
+- [ ] Regression tests completed.
+- [ ] Human evaluation completed.
+- [ ] Improvement verified.
+
+---
+
+## GAP-CHAT-048 — Inconsistent Whitespace Formatting
+
+### 1. Classification
+- **Category:** Text Generation / Output Formatting
+- **Current status:** Confirmed *(origin: manual human conversational testing, `2026-12-29`)*
+- **Severity:** Low
+- **Priority:** P2
+- **Evidence confidence:** High (direct human observation)
+- **Affected capability:** Clean single-space prose rendering without corrupting structured content
+
+### 2. What is this problem?
+Generated ordinary prose occasionally contains unnecessary double spaces between words.
+
+### 3. Why does this problem matter?
+Minor visual formatting defects reduce polish and readability in conversational replies.
+
+### 4. Actual evidence from my project
+- **Direct human observation (manual human conversational testing, `2026-12-29`):** The LLM sometimes generates unnecessary double spaces between words in ordinary prose.
+
+### 5. Potential technical root cause *(Hypotheses — NOT yet verified as confirmed findings)*
+- *Hypothesis:* Double spaces may originate from token-level generation artifacts or from streaming/concatenation formatting.
+- *Note:* Root cause has not been verified yet; only the observed double-space output is confirmed.
+
+### 6. Acceptance criteria
+- No unnecessary consecutive spaces in ordinary prose.
+- Single-space separation between words.
+- Single-space separation between sentences within a paragraph.
+- Natural paragraph breaks remain preserved.
+- Intentional whitespace in code, Markdown, tables, indentation, and other structured content must not be corrupted.
+- Avoid indiscriminate whitespace replacement across all output formats.
+
+### 7. Progress checklist
+- [x] Direct human observation documented (manual human conversational testing).
+- [ ] Technical root causes verified against output/streaming logs.
+- [ ] Proposed solution selected (format-aware post-processing if needed).
+- [ ] Implementation completed.
+- [ ] Regression tests completed (prose + code/Markdown/table preservation).
+- [ ] Improvement verified.
 
 ---
 
@@ -3116,6 +3300,32 @@ def detect_register(text: str) -> str:
 ### 17. Progress checklist
 - [ ] Gap understood. [x] Existing behaviour verified. [ ] Eval dataset. [x] Baseline measured. [ ] Solution selected. [ ] Implemented. [ ] Regression tested. [ ] Human eval. [ ] Verified. [ ] Limitations documented.
 
+### 18. Manual Human Conversational Testing Update — Weak Typo Recognition & Linguistic Robustness (`2026-12-29`)
+
+> **Origin:** Direct manual human conversational testing *(expands existing `GAP-CHAT-036` coverage beyond Hinglish register/abbreviations to general English/Hinglish typo robustness and context-dependent disambiguation).*  
+> **Severity:** High | **Category:** Language understanding, semantic reasoning, input robustness
+
+- **Observed behavior (direct human observation):** The LLM struggles to correctly understand messages containing spelling mistakes, incomplete words, informal abbreviations, grammatical mistakes, and mixed-language expressions. Unlike humans—who infer intended meaning from surrounding context rather than relying exclusively on exact spelling—the assistant fails to interpret these inputs naturally.
+- **Expected behavior:** Infer the user's intended meaning from contextual and semantic information even when minor linguistic errors are present.
+- **Additional examples:**
+  - `"Helo"` → Hello
+  - `"Hw are yu"` → How are you?
+  - `"Wht do u thnk"` → What do you think?
+  - `"By"` → Bye, when used at the end of a conversation
+  - `"Mhuje ye smjh nhi aaya"` → Mujhe ye samajh nahi aaya
+  - `"Can yu explane this"` → Can you explain this?
+- **Additional acceptance criteria:**
+  - Common spelling mistakes are understood without unnecessary clarification.
+  - Informal abbreviations are interpreted contextually.
+  - English and Hinglish inputs are handled naturally.
+  - The LLM responds to the intended meaning instead of focusing on spelling corrections.
+  - The LLM does not unnecessarily correct or embarrass the user.
+  - Ambiguous inputs are clarified only when their intended meaning cannot reasonably be inferred.
+  - Context-dependent words such as `"by"` are not blindly autocorrected when used correctly in another context.
+- **Potential technical root causes *(Hypotheses — NOT yet verified)*:**
+  - *Hypothesis:* Small quantized models may have weaker robustness to noisy spelling, non-standard Roman-Hindi transliteration, and informal abbreviations compared to larger models.
+  - *Hypothesis:* Any naive keyword/exact-match intent or retrieval triggers could miss misspelled inputs (e.g., `"By"`, `"Helo"`).
+
 ---
 
 ## GAP-CHAT-045 — English Response Bias on Hindi Grounded Queries
@@ -4241,6 +4451,9 @@ Legend: **★ FIRST** = Recommended first | **● LATER** = Potentially useful l
 | 043 | App plumbing & persistence | Confirmed | High | **P1** | — | **★ FIRST** | **★ FIRST** | **★ FIRST** | — | **★ FIRST** | — | — | — | — | — | — |
 | 044 | Output truncation (`num_predict`) | Confirmed | Med | **P1** | ● LATER | **★ FIRST** | — | — | — | **★ FIRST** | — | — | — | — | — | — |
 | 045 | English bias on Hindi queries | Confirmed | High | **P1** | **★ FIRST** | **★ FIRST** | — | — | **★ FIRST** | **★ FIRST** | ● LATER | ● LATER | ● LATER | — | ● LATER | **★ FIRST** |
+| 046 | Unnatural greeting responses | Confirmed *(manual)* | High | **P1** | **★ FIRST** | **★ FIRST** | ● LATER | — | **★ FIRST** | **★ FIRST** | ● LATER | ● LATER | — | — | — | **★ FIRST** |
+| 047 | Forced RAG on off-topic chats | Confirmed *(manual)* | Crit | **P0** | **★ FIRST** | **★ FIRST** | ● LATER | — | **★ FIRST** | **★ FIRST** | ● LATER | ● LATER | ● LATER | ● LATER | ● LATER | **★ FIRST** |
+| 048 | Inconsistent whitespace formatting | Confirmed *(manual)* | Low | **P2** | — | **★ FIRST** | — | — | — | **★ FIRST** | — | — | — | — | — | — |
 
 > **Key Takeaway:** Out of 45 gaps, **more than 35** see massive immediate gains from **prompting, Python validation, structured memory, and deterministic tools** — **without any fine-tuning!** The clearest fine-tuning targets are **natural Hinglish (`009, 036`)**, **anti-sycophancy / safety DPO (`003, 014`)**, and **original anti-cliché prose (`008`)**.
 
@@ -4615,6 +4828,7 @@ All external links below were **verified** during research on `2026-12-28`:
 - [x] All 22 previously identified gaps documented (`GAP-CHAT-001` to `GAP-CHAT-022`).
 - [x] All Categories A–L mapped & documented (`GAP-CHAT-023` to `GAP-CHAT-042`).
 - [x] Verified engineering & RAG-chat gaps documented (`GAP-CHAT-043` to `GAP-CHAT-045`).
+- [x] Manual human conversational testing gaps documented (`GAP-CHAT-046` to `GAP-CHAT-048`, plus updates to `GAP-CHAT-024`, `GAP-CHAT-036`, Core Product Philosophy, and Response Proportionality).
 - [x] External datasets, licences, and research paper URLs verified.
 - [x] Master Gap Tracker, Solution Matrix, Data Strategy, Schemas, Rubrics, Architecture & 90-Day Roadmap completed.
 - [ ] Phase 1 — P0 Prompt, plumbing & safety guardrails implemented and verified.
