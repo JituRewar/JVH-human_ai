@@ -422,6 +422,16 @@ def retrieve_top_k(
     return results
 
 
+_PIPELINE_SINGLETON = None
+
+
+def _get_pipeline():
+    global _PIPELINE_SINGLETON
+    if _PIPELINE_SINGLETON is None:
+        from jvh.pipeline import ConversationalPipeline
+
+        _PIPELINE_SINGLETON = ConversationalPipeline(retrieve_fn=retrieve_top_k)
+    return _PIPELINE_SINGLETON
 def get_book_profile(book_hash: str) -> dict[str, Any]:
     """Return lightweight document-scoped literary & stylometry profile for the active book."""
     _index, chunks, _bm25 = _load_book_index(book_hash)
@@ -479,6 +489,8 @@ def chat_general(
     memory: SessionMemory | None = None,
     writing_coach: bool = False,
 ) -> dict[str, Any]:
+    """Natural general conversation via the unified JVH pipeline (no PDF required)."""
+    return _get_pipeline().respond(message, history=history, book_hash=None)
     """Natural general conversation with JVH Human AI (no PDF required)."""
     if memory is not None:
         memory.set_active_book(None)
@@ -631,14 +643,24 @@ def ask_book(
     history: list[dict[str, str]] | None = None,
     top_k: int = TOP_K,
     strict: bool = True,
+    book_name: str | None = None,
     state: ContinuationState | None = None,
     memory: SessionMemory | None = None,
 ) -> dict[str, Any]:
-    """Retrieve top-K chunks from the current book and generate a grounded Qwen3 answer.
+    """Book-aware conversation via the unified JVH pipeline with conditional RAG.
 
-    strict=True: strict extractive Q&A (replies with fixed fallback if missing).
-    strict=False: natural conversational discussion grounded in the retrieved excerpts.
+    Greetings, farewells, acknowledgments, and clearly off-topic questions bypass
+    book retrieval automatically; book-related questions and follow-ups retrieve
+    relevant passages strictly from the active book's isolated index.
     """
+    return _get_pipeline().respond(
+        question,
+        history=history,
+        book_hash=book_hash,
+        book_name=book_name,
+        strict_book=strict,
+        top_k=top_k,
+    )
     if memory is not None:
         memory.set_active_book(book_hash)
     if state is not None and state.active_doc_id != book_hash:
