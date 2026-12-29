@@ -4840,3 +4840,40 @@ All external links below were **verified** during research on `2026-12-28`:
 - [ ] Phase 7 — First 500–1,000 consented, PII-scrubbed records curated.
 - [ ] Phase 8 — Full automated + native human evaluation report re-run.
 - [ ] Phase 9 — Targeted LoRA/DPO fine-tuning experiments evaluated (if justified).
+
+
+---
+
+## 34. Implementation & Verification Update (`2026-12-29`)
+
+> **Preservation Note:** All original research findings, historical observations, and gap definitions above remain unchanged. This section records the actual verified implementation results from the unified `jvh/` conversational pipeline.  
+> **Full Engineering Report:** See [`CHAT_INTELLIGENCE_IMPLEMENTATION_REPORT.md`](CHAT_INTELLIGENCE_IMPLEMENTATION_REPORT.md).
+
+### Verified Environment & Codebase Corrections (Phase 0 Findings)
+- **Outdated doc assumptions corrected:** Before implementation, `app.py` (233 lines) and `rag.py` (461 lines) already included `GENERAL_SYSTEM_PROMPT`, `BOOK_DISCUSS_SYSTEM_PROMPT`, `_BOOK_CACHE`, `num_predict=384`, `repeat_penalty=1.15`, `timeout=90.0`, and basic Devanagari/Hinglish hints. `main.py` (66 lines) remained bare Phase-0 (`num_predict=100`, no system prompt, no persistence).
+- **Confirmed root cause for `GAP-CHAT-046`, `GAP-CHAT-047`, and `GAP-CHAT-024` (farewell w/ book):** `app.py` routed every PDF-mode turn into `ask_book()`, which called `retrieve_top_k()` unconditionally with zero intent check and zero similarity score threshold.
+- **Hardware verified:** Intel Core Ultra 7 (`16` logical CPUs reported by `nproc`), `14 GiB` usable RAM, Python `3.14.4`, Ollama running `qwen3:1.7b` (`Q4_K_M`, `2.0B` metadata params).
+
+### Files Created / Modified
+- **New package:** `jvh/` (`__init__.py`, `config.py`, `language.py`, `capabilities.py`, `tools.py`, `router.py`, `memory.py`, `prompts.py`, `validators.py`, `pipeline.py`).
+- **Updated entry points:** `rag.py` (`chat_general` / `ask_book` delegate to `ConversationalPipeline`), `app.py` (passes `book_name`, stores `retrieval_used`/`mode`), `main.py` (unified pipeline + `/remember`, `/memories`, `/forget`, `/forget-all`, JSONL session persistence).
+- **New tests & eval:** `tests/test_jvh_pipeline.py` (**18/18 PASS** in `0.074s`), `eval/eval_suite.py`, `eval/baseline_results.json`, `eval/pipeline_results.json`.
+
+### Measured Evaluation Results (`qwen3:1.7b` + `war-and-peace_book.pdf`)
+
+| Metric | Baseline (Legacy) | Pipeline (`jvh/`) | Delta |
+|---|---:|---:|---:|
+| Overall pass rate (38 cases) | `22/38 (57.9%)` | `35/38 (92.1%)` | **+34.2 pp** |
+| Core split (28 cases) | `17/28 (60.7%)` | `25/28 (89.3%)` | **+28.6 pp** |
+| Held-out split (10 cases) | `5/10 (50.0%)` | `10/10 (100.0%)` | **+50.0 pp** |
+| Multi-turn book transition (`T1–T6`) | `2/6 (33.3%)` | `6/6 (100.0%)` | **+66.7 pp** |
+| Retrieval calls across 38 cases | `14` (11 unnecessary) | `3` (0 unnecessary) | **-78.6%** |
+| Avg latency (38 cases) | `7,184.6 ms` | `6,612.7 ms` | **-571.9 ms** |
+| Greeting `"Hi"` (`T1`) | `13,504.6 ms` (`ret=1`, 207w) | `499.0 ms` (`ret=0`, 7w) | **27.1× faster** |
+| Farewell `"By"` (`T6`) | `35,235.8 ms` (`ret=1`, 276w) | `649.9 ms` (`ret=0`, 6w) | **54.2× faster** |
+
+### Gap Status Summary (48 Total Gaps)
+- **Automated verified (`AUTOMATED_VERIFIED`):** `GAP-CHAT-006, 011, 013, 016, 017, 020, 024 (closure), 034 (isolation/forget), 043, 044, 046, 047, 048` (**13** gaps with strong automated verification; human review still recommended for naturalness/style).
+- **Partially improved / implemented (`PARTIALLY_IMPROVED`):** `GAP-CHAT-001, 002, 003, 004, 005, 007, 010, 012, 014, 019, 022, 023, 026, 028, 029, 031, 032, 033, 035, 036, 039, 045` (**22** gaps improved via shared pipeline/guards/prompts/routing/memory; several await broader human evaluation).
+- **Residual failures / require model training or human eval (`REQUIRES_MODEL_TRAINING` / `HUMAN_REVIEW_PENDING`):** `GAP-CHAT-008, 009, 015 (CORE-HINGLISH-02 loop), 018 (CORE-CORR-01 omitted KavyaAI), 021 (CORE-MEAN-01 double negation), 025, 027, 030, 037, 038, 040, 041, 042` (**13** gaps).
+- **Remaining limitations:** No fake human evaluations were performed. Natural Hinglish fluency (`009/015`), double-negation fidelity (`021`), multi-attribute contradiction (`041`), and creative prose originality (`008`) remain constrained by `qwen3:1.7b` weights and should be evaluated with targeted LoRA/DPO or a larger 3B–8B model in a future phase.

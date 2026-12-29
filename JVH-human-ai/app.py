@@ -194,12 +194,14 @@ if user_prompt:
         try:
             if use_pdf:
                 strict_flag = st.session_state["book_style"] == "Strict Q&A"
-                with st.spinner("Searching PDF and thinking..."):
+                book_name = (st.session_state.get("active_book_info") or {}).get("filename")
+                with st.spinner("Thinking..."):
                     res = ask_book(
                         st.session_state["active_book_hash"],
                         user_prompt,
                         history=history_slice,
                         strict=strict_flag,
+                        book_name=book_name,
                     )
             else:
                 with st.spinner("Thinking..."):
@@ -223,6 +225,8 @@ if user_prompt:
                     "sources": res.get("sources", []),
                     "pages": res.get("pages", []),
                     "truncated": res.get("truncated", False),
+                    "retrieval_used": res.get("retrieval_used", False),
+                    "mode": res.get("mode", ""),
                 }
             )
         except Exception as exc:

@@ -349,40 +349,24 @@ def retrieve_top_k(book_hash: str, query: str, top_k: int = TOP_K) -> list[dict[
     return results
 
 
+_PIPELINE_SINGLETON = None
+
+
+def _get_pipeline():
+    global _PIPELINE_SINGLETON
+    if _PIPELINE_SINGLETON is None:
+        from jvh.pipeline import ConversationalPipeline
+
+        _PIPELINE_SINGLETON = ConversationalPipeline(retrieve_fn=retrieve_top_k)
+    return _PIPELINE_SINGLETON
+
+
 def chat_general(
     message: str,
     history: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
-    """Natural general conversation with JVH Human AI (no PDF required)."""
-    messages: list[dict[str, str]] = [{"role": "system", "content": GENERAL_SYSTEM_PROMPT}]
-    for m in (history or [])[-12:]:
-        if m.get("role") in ("user", "assistant") and m.get("content"):
-            messages.append({"role": m["role"], "content": m["content"]})
-
-    messages.append({"role": "user", "content": message + _language_hint(message)})
-
-    client = ollama.Client(host=OLLAMA_HOST, timeout=90.0)
-    resp = client.chat(
-        model=MODEL_NAME,
-        messages=messages,
-        stream=False,
-        think=False,
-        options={
-            "num_ctx": 4096,
-            "num_predict": 384,
-            "temperature": 0.4,
-            "repeat_penalty": 1.15,
-            "repeat_last_n": 64,
-        },
-    )
-    answer = (resp.message.content or "").strip()
-    truncated = getattr(resp, "done_reason", None) == "length"
-    return {
-        "answer": answer or "Sorry, I couldn't generate a response right now. Please try again.",
-        "sources": [],
-        "pages": [],
-        "truncated": truncated,
-    }
+    """Natural general conversation via the unified JVH pipeline (no PDF required)."""
+    return _get_pipeline().respond(message, history=history, book_hash=None)
 
 
 def ask_book(
@@ -391,71 +375,19 @@ def ask_book(
     history: list[dict[str, str]] | None = None,
     top_k: int = TOP_K,
     strict: bool = True,
+    book_name: str | None = None,
 ) -> dict[str, Any]:
-    """Retrieve top-K chunks from the current book and generate a grounded Qwen3 answer.
+    """Book-aware conversation via the unified JVH pipeline with conditional RAG.
 
-    strict=True: strict extractive Q&A (replies with fixed fallback if missing).
-    strict=False: natural conversational discussion grounded in the retrieved excerpts.
+    Greetings, farewells, acknowledgments, and clearly off-topic questions bypass
+    book retrieval automatically; book-related questions and follow-ups retrieve
+    relevant passages strictly from the active book's isolated index.
     """
-    hits = retrieve_top_k(book_hash, question, top_k=top_k)
-    if not hits:
-        return {
-            "answer": "I could not find this information in the uploaded book.",
-            "sources": [],
-            "pages": [],
-            "truncated": False,
-        }
-
-    context_blocks = [f"[Page {h['page']}]\n{h['text']}" for h in hits]
-    context_text = "\n\n---\n\n".join(context_blocks)
-
-    sys_prompt = SYSTEM_PROMPT if strict else BOOK_DISCUSS_SYSTEM_PROMPT
-    messages: list[dict[str, str]] = [{"role": "system", "content": sys_prompt}]
-    for m in (history or [])[-8:]:
-        if m.get("role") in ("user", "assistant") and m.get("content"):
-            messages.append({"role": m["role"], "content": m["content"]})
-
-    if strict:
-        user_content = (
-            f"Book excerpts:\n{context_text}\n\n"
-            f"Question: {question}\n\n"
-            "Answer ONLY from the excerpts above. Cite page numbers like [Page X]. "
-            "If the answer is not in the excerpts, reply exactly: "
-            "I could not find this information in the uploaded book."
-            f"{_language_hint(question)}"
-        )
-    else:
-        user_content = (
-            f"Relevant book excerpts:\n{context_text}\n\n"
-            f"User message: {question}\n\n"
-            "Discuss and explain naturally using the excerpts above. "
-            "Cite page numbers like [Page X] when referencing the book. "
-            "If a detail isn't in these excerpts, say so honestly instead of inventing it."
-            f"{_language_hint(question)}"
-        )
-
-    messages.append({"role": "user", "content": user_content})
-
-    client = ollama.Client(host=OLLAMA_HOST, timeout=90.0)
-    resp = client.chat(
-        model=MODEL_NAME,
-        messages=messages,
-        stream=False,
-        think=False,
-        options={
-            "num_ctx": 4096,
-            "num_predict": 384,
-            "temperature": 0.2 if strict else 0.35,
-            "repeat_penalty": 1.15,
-            "repeat_last_n": 64,
-        },
+    return _get_pipeline().respond(
+        question,
+        history=history,
+        book_hash=book_hash,
+        book_name=book_name,
+        strict_book=strict,
+        top_k=top_k,
     )
-    answer = (resp.message.content or "").strip()
-    truncated = getattr(resp, "done_reason", None) == "length"
-    pages = sorted({h["page"] for h in hits})
-    return {
-        "answer": answer or "I could not find this information in the uploaded book.",
-        "sources": hits,
-        "pages": pages,
-        "truncated": truncated,
-    }

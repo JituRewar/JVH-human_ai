@@ -1,66 +1,69 @@
-from ollama import chat
+"""CLI entry point for JVH Human AI — powered by the unified jvh.pipeline."""
 
-MODEL = "qwen3:1.7b"
+from __future__ import annotations
 
-messages = []
+from datetime import datetime, timezone
 
-print("JVH Human AI")
-print(f"Model: {MODEL}")
-print("Commands: /exit, /clear\n")
+from jvh.config import MODEL_NAME
+from jvh.memory import save_conversation_jsonl
+from jvh.pipeline import ConversationalPipeline
 
-while True:
-    try:
-        user_input = input("You: ").strip()
 
-        if user_input == "/exit":
+def main() -> None:
+    session_id = datetime.now(timezone.utc).strftime("cli_%Y%m%d_%H%M%S")
+    pipeline = ConversationalPipeline(model=MODEL_NAME)
+    history: list[dict] = []
+
+    print("JVH Human AI")
+    print(f"Model: {MODEL_NAME}")
+    print("Commands: /exit, /clear, /remember key=value, /memories, /forget key, /forget-all\n")
+
+    while True:
+        try:
+            user_input = input("You: ").strip()
+
+            if user_input == "/exit":
+                if history:
+                    path = save_conversation_jsonl(session_id, history)
+                    print(f"Session saved to {path}")
+                break
+
+            if user_input == "/clear":
+                history.clear()
+                print("Conversation cleared.\n")
+                continue
+
+            if not user_input:
+                continue
+
+            res = pipeline.respond(user_input, history=history)
+            answer = res["answer"]
+
+            print(f"\nAI: {answer}")
+            if res.get("truncated"):
+                print("[Note: Response reached the token limit — type 'continue' for more.]")
+            print()
+
+            history.append({"role": "user", "content": user_input})
+            history.append(
+                {
+                    "role": "assistant",
+                    "content": answer,
+                    "mode": res.get("mode", ""),
+                    "retrieval_used": res.get("retrieval_used", False),
+                }
+            )
+
+        except (KeyboardInterrupt, EOFError):
+            if history:
+                path = save_conversation_jsonl(session_id, history)
+                print(f"\nSession saved to {path}")
+            print("\nExiting...")
             break
 
-        if user_input == "/clear":
-            messages.clear()
-            print("Conversation cleared.\n")
-            continue
+        except Exception as error:
+            print(f"\nError: {error}\n")
 
-        if not user_input:
-            continue
 
-        user_message = {
-            "role": "user",
-            "content": user_input
-        }
-
-        stream = chat(
-            model=MODEL,
-            messages=messages + [user_message],
-            stream=True,
-            think=False,
-            options={
-                "num_predict": 100,
-                "num_ctx": 4096,
-                "temperature": 0.3
-            }
-        )
-
-        print("\nAI: ", end="", flush=True)
-
-        response = ""
-
-        for chunk in stream:
-            content = chunk.message.content or ""
-            print(content, end="", flush=True)
-            response += content
-
-        print("\n")
-
-        if response:
-            messages.append(user_message)
-            messages.append({
-                "role": "assistant",
-                "content": response
-            })
-
-    except (KeyboardInterrupt, EOFError):
-        print("\nExiting...")
-        break
-
-    except Exception as error:
-        print(f"\nError: {error}\n")
+if __name__ == "__main__":
+    main()
