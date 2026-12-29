@@ -428,6 +428,50 @@ def get_book_profile(book_hash: str) -> dict[str, Any]:
     return build_book_profile(chunks)
 
 
+def answer_book_metadata(book_hash: str, query: str) -> str:
+    """Deterministically answer PDF page count, chunk count, filename & verified chapter headings.
+
+    NEVER guesses page/chapter counts and NEVER hardcodes any book.
+    """
+    meta_path = DATA_DIR / book_hash / "chunks.json"
+    if not meta_path.exists():
+        return "I don't have stored metadata for the active PDF."
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    fname = meta.get("filename", "uploaded PDF")
+    page_count = int(meta.get("page_count", 0))
+    chunks = meta.get("chunks") or []
+    chunk_count = len(chunks)
+    low = (query or "").lower()
+
+    if "chapter" in low or "chepter" in low:
+        seen: list[str] = []
+        seen_set: set[str] = set()
+        for c in chunks:
+            lbl = c.get("chapter") or detect_chapter_label(c.get("text", ""))
+            if lbl and lbl not in seen_set and re.match(r"^(?:chapter|book|part)\b", lbl, re.I):
+                seen_set.add(lbl)
+                seen.append(lbl)
+        if seen:
+            sample = ", ".join(seen[:5])
+            return (
+                f"In **{fname}** ({page_count} indexed PDF pages, {chunk_count} chunks), "
+                f"I detected **{len(seen)}** chapter/part/book headings in the extracted text "
+                f"(starting with: {sample}). Note: this count comes from heading detection, not a verified printed TOC."
+            )
+        return (
+            f"**{fname}** has **{page_count} indexed PDF pages** ({chunk_count} chunks), "
+            "but I couldn't reliably detect chapter headings from its extracted text."
+        )
+
+    if "chunk" in low:
+        return f"**{fname}** is indexed into **{chunk_count} text chunks** across **{page_count} PDF pages**."
+
+    return (
+        f"**{fname}** has **{page_count} indexed PDF pages** ({chunk_count} chunks). "
+        "Note: PDF page numbers may differ slightly from printed book page numbers."
+    )
+
+
 def chat_general(
     message: str,
     history: list[dict[str, str]] | None = None,

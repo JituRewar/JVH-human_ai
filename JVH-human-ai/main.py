@@ -82,7 +82,9 @@ def main() -> None:
 
             if user_input == "/forget-all":
                 memory.forget_all()
-                print("All memory forgotten.\n")
+                messages.clear()
+                state.reset(active_doc_id=None)
+                print("All memory, history, and continuation state cleared.\n")
                 continue
 
             if not user_input:

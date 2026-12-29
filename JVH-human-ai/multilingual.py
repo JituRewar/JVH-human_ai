@@ -131,9 +131,7 @@ def build_language_directive(lang: str, register: str = "neutral_polite") -> str
         )
         return (
             f"\n(Reply concisely in {reg_note} using Roman letters ONLY — NO Devanagari script. "
-            "Keep English technical terms, numbers, and [Page X] citations as-is. Do NOT echo the user's sentence.\n"
-            "Style example: User='mujhe smjh nhi aa rha ye bug kyu aa rha h' -> "
-            "Assistant='Lagta hai variable value expect se alag aa rahi hai — ek baar input log karke dekh lo.')"
+            "Keep English technical terms, numbers, and [Page X] citations as-is. Do NOT echo the user's sentence.)"
         )
     return ""
 

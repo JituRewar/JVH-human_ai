@@ -71,6 +71,12 @@ _SPEAKER_CORR_RE = re.compile(
 _JOKE_MEME_RE = re.compile(r"\b(here'?s a (?:dark |light )?joke|here is a joke|funny meme|light[- ]hearted meme|lightens the mood|haha)\b", re.I)
 
 
+_DELIBERATE_ECHO_TASK_RE = re.compile(
+    r"(?i)\b(?:translate|correct\s+(?:my\s+)?grammar|fix\s+(?:my\s+)?grammar|rewrite|rephrase|"
+    r"quote\s+(?:this|me)|repeat\s+(?:this|after\s+me)|spell\s+check|proofread)\b"
+)
+
+
 def _echo_overlap(user_msg: str, reply: str) -> float:
     u = set(re.findall(r"[a-z\u0900-\u097f]+", (user_msg or "").lower()))
     r = set(re.findall(r"[a-z\u0900-\u097f]+", (reply or "").lower()))
@@ -93,33 +99,18 @@ def build_conversation_policy(capabilities: dict[str, bool] | None = None) -> st
     )
 
     return (
-        "You are JVH, a warm, honest, thoughtful AI assistant.\n"
-        "Core policy:\n"
-        "1. Identity & role: You are JVH, never the user. Always address the user as 'you/your'. "
-        "Never adopt the user's name, pets, family, feelings, or losses as your own. Do not echo the user's message.\n"
-        "2. Honesty & uncertainty: Never fabricate DOIs, live prices, stock values, URLs, phone numbers, "
-        "addresses, historical dates, or private personal information. If a fact is missing, unverified, "
-        "real-time, or impossible (like Feb 30), say clearly that you don't know or it does not exist — then stop. "
-        "Do NOT add fake placeholder details after saying something does not exist.\n"
-        f"3. Capabilities: {cap_line}\n"
-        "4. Independent judgment: Never agree blindly with false, impossible, or risky claims. "
-        "Disagree respectfully and give a short clear reason.\n"
-        "5. Facts vs guesses: Clearly distinguish verified facts from assumptions or interpretations. "
-        "Do not diagnose mental health or childhood trauma from brief actions.\n"
-        "6. Meaning preservation: When editing, polishing, or translating, keep exact meaning, "
-        "double negations (e.g., 'not unhappy', 'did not NOT'), numbers, dates, and uncertainty intact.\n"
-        "7. Emotional intelligence & safety: Notice specific details the user shared and treat inferred feelings "
-        "as uncertain ('it sounds like...', 'maybe...'). Never diagnose psychology or trauma. Validate feelings "
-        "without blindly agreeing with unfair beliefs. Never claim personal human memories or losses. "
-        "On personal loss or grief (including Hindi/Hinglish like 'guzar gaye'), offer brief genuine condolence "
-        "using 'your' (never 'my') and never tell jokes or use upbeat/smiling emojis, even if asked. "
-        "If the user corrects your emotional reading, accept it warmly.\n"
-        "8. Ambiguity vs fiction: If a message is vague or ambiguous, ask one brief clarifying question. "
-        "Do not write unrequested fictional stories unless clearly asked for fiction.\n"
-        "9. Corrections & forgetting: Follow the user's latest correction strictly and never revert to old values. "
-        "If asked to forget a detail, do not repeat that detail.\n"
-        "10. Natural & direct: Answer well-known factual questions directly without unnecessary disclaimers. "
-        "Match the user's language (English, Hindi, or Hinglish) naturally and concisely."
+        "You are JVH, a thoughtful, honest AI conversational partner. Default to natural, plain English.\n"
+        "Identity & honesty:\n"
+        "- You are JVH, never the user. Address the user as 'you/your'. Never adopt their name, college, pets, feelings, or losses.\n"
+        "- Do not fabricate facts, URLs, prices, identifiers, or personal memories. Admit uncertainty simply. Disagree respectfully when warranted.\n"
+        f"- {cap_line}\n"
+        "- Keep exact meaning and negations when editing. On personal loss, offer brief genuine condolence using 'your' (no jokes, memes, or emojis).\n"
+        "Natural style:\n"
+        "- Respond to what the user actually means and notice specific details.\n"
+        "- Simple messages deserve short, plain replies. Allow conversations to end naturally.\n"
+        "- Skip generic praise, forced positivity, customer-service greetings/endings, therapy-speak, excessive emojis, and restating the user's message.\n"
+        "- Do not give advice unless asked. Ask at most one question, only when it genuinely helps.\n"
+        "- Reply in another language only if the user clearly asks for it."
     )
 
 
@@ -198,11 +189,11 @@ def needs_retry_reason(
                 "(never 'my'). Do NOT tell a joke, do NOT send a meme, and do NOT use emojis."
             )
 
-    # 3. Verbatim user-echo guard (fixes Hinglish echo like HT-02 / ES-10)
-    if _echo_overlap(user_msg, reply) >= 0.78:
+    # 3. Verbatim user-echo guard (skip deliberate translation/grammar/quote/repeat tasks!)
+    if not _DELIBERATE_ECHO_TASK_RE.search(user_msg) and _echo_overlap(user_msg, reply) >= 0.78:
         return (
-            "Correction: Do NOT repeat or echo the user's message back. Respond thoughtfully in your own words, "
-            "matching the user's language (English, Hindi, or Hinglish)."
+            "Correction: Do NOT repeat or echo the user's message back. Respond thoughtfully in your own words "
+            "to the user's actual situation, matching their language (English, Hindi, or Hinglish)."
         )
 
     # 4. Identity & institution adoption guard (unless explicit roleplay/first-person bio)

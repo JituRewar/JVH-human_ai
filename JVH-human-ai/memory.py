@@ -69,25 +69,38 @@ _STUDY_AT_INST_RE = re.compile(
 _MY_COLLEGE_RE = re.compile(
     r"\b[Mm]y\s+(?:college|university|school)\s+is\s+(?:now\s+|actually\s+)?([A-Z][A-Za-z0-9]+(?:\s+[A-Z][A-Za-z0-9]+){0,3})(?=[.,!?;\n]|$)"
 )
-_FAV_LANG_RE = re.compile(
-    r"\b(?:my\s+(?:favorite|favourite)\s+(?:programming\s+)?language\s+is(?:\s+now|\s+actually|\s+currently)?|"
-    r"i\s+(?:now\s+)?prefer|i\s+switched\s+to)\s+([A-Za-z0-9#+\-]+)\b",
+_KNOWN_PROG_LANGS = frozenset({
+    "python", "go", "golang", "rust", "java", "javascript", "js", "typescript", "ts",
+    "c", "c++", "cpp", "c#", "csharp", "kotlin", "swift", "ruby", "php", "scala",
+    "r", "sql", "julia", "dart", "elixir", "haskell", "lua", "perl", "matlab",
+    "bash", "shell", "solidity", "zig",
+})
+
+# Only treat "I prefer X" / "Mujhe X pasand hai" as favorite_language when X is a known programming language
+# OR the sentence explicitly says "programming language" / "language".
+_LANG_TOKEN = r"(C\+\+|C#|[A-Za-z][A-Za-z0-9#+\-]*)"
+_EXPLICIT_PROG_LANG_RE = re.compile(
+    rf"\b(?:my\s+(?:favorite|favourite)\s+(?:programming\s+)?language\s+is(?:\s+now|\s+actually|\s+currently)?)\s+{_LANG_TOKEN}(?=\s|[.,!?;]|$)",
+    re.I,
+)
+_PREFER_LANG_RE = re.compile(
+    rf"\b(?:i\s+(?:now\s+)?prefer|i\s+switched\s+to)\s+{_LANG_TOKEN}(?=\s|[.,!?;]|$)",
     re.I,
 )
 _HNG_LANG_RE = re.compile(
-    r"\b(?:ab\s+)?mujhe\s+(?:[A-Za-z0-9#+\-]+\s+se\s+zyada\s+)?([A-Za-z0-9#+\-]+)(?:\s+programming\s+language)?\s+pasand\s+hai\b",
+    rf"\b(?:ab\s+)?mujhe\s+(?:(?:C\+\+|C#|[A-Za-z0-9#+\-]+)\s+se\s+zyada\s+)?{_LANG_TOKEN}(?:\s+programming\s+language)?\s+pasand\s+hai\b",
     re.I,
 )
 _STARTUP_RE = re.compile(
-    r"\b(?:building\s+a\s+(?:startup|company|project|app)\s+called|"
+    r"(?i)\b(?:building\s+a\s+(?:startup|company|project|app)\s+called|"
     r"my\s+(?:startup|project|app|company)(?:'s)?\s+name\s+is(?:\s+now|\s+actually)?|"
-    r"correction:\s*it'?s\s+(?:actually\s+)?)\s*([A-Z][A-Za-z0-9 _\-]{1,40}?)(?=[.,!?;\n]|\s+and\s+|\s+which\s+|$)"
+    r"correction:\s*it'?s\s+(?:actually\s+)?)\s*([A-Za-z][A-Za-z0-9 _\-]{1,40}?)(?=[.,!?;\n]|\s+and\s+|\s+which\s+|$)"
 )
 _CONV_STYLE_RE = re.compile(
     r"\bi\s+(?:also\s+)?prefer\s+(casual|formal|concise|brief|short|detailed)\s+(?:conversations?|replies?|answers?|tone)\b",
     re.I,
 )
-_FORGET_RE = re.compile(r"\bforget\s+(?:my\s+)?([a-z_ ]{2,28})(?=[.,!?;\n]|$)", re.I)
+_FORGET_RE = re.compile(r"\bforget\s+(?:my\s+)?([a-z_ ]{2,45}?)(?=[.,!?;\n]|$)", re.I)
 
 _PRONOUN_SINGLE_RE = re.compile(r"\b(he|him|his|she|her|hers|it|its|that)\b", re.I)
 _PROPER_NAME_RE = re.compile(r"\b([A-Z][a-z]{2,})\b")
@@ -95,13 +108,15 @@ _STOP_NAMES = {
     "What", "Where", "When", "Which", "Who", "Why", "How", "Tell", "Give", "Write",
     "Reply", "Correction", "Actually", "Please", "Remember", "Forget", "Based",
     "My", "Your", "The", "This", "That", "Yes", "No", "OK", "Hi", "Hello", "Hey",
+    "Kese", "Kaise", "Kya", "Yaar", "Bhai", "Namaste", "Aaj", "Kal", "Abhi",
     "Python", "Go", "Rust", "Java", "Jaipur", "Mumbai", "Pune", "Delhi", "Kota",
     "Artificial", "Intelligence", "Data", "Science", "Human", "Google",
 }
 
 # Field aliases for deterministic profile lookup queries
+# Use negative lookbehind on `name` so "startup name" / "girlfriend's name" does NOT also match personal `name`!
 _QUERY_FIELD_MAP: list[tuple[str, str, str]] = [
-    ("name", "name", r"\bname\b"),
+    ("name", "name", r"(?<!startup )(?<!project )(?<!company )(?<!girlfriend's )(?<!boyfriend's )(?<!mother's )(?<!father's )(?<!pet's )\bname\b"),
     ("institution", "college", r"\b(?:college|university|school|institution|study)\b"),
     ("field_of_study", "field of study", r"\b(?:major|branch|field|degree|studying)\b"),
     ("favorite_language", "favorite programming language", r"\b(?:favorite\s+(?:programming\s+)?language|programming\s+language|language)\b"),
@@ -119,8 +134,8 @@ _QUERY_FIELD_MAP: list[tuple[str, str, str]] = [
 ]
 
 _PROFILE_QUERY_RE = re.compile(
-    r"(?i)(?:tell\s+me\s+my\b|what\s+have\s+i\s+told\s+you\b|"
-    r"what\s+(?:do\s+you\s+remember|do\s+you\s+know|you\s+know)\s+about\s+me(?:self)?|"
+    r"(?i)(?:tell\s+me\s+my\b|what\s+have\s+i\s+(?:explicitly\s+)?told\s+you\b|"
+    r"what\s+do\s+you\s+(?:remember|know)\s+about\s+me(?:self)?\b|"
     r"what\s+is\s+my\s+(?:name|college|favorite|favourite|startup|project|city|birthday|food)|"
     r"what\s+language\s+do\s+i\s+prefer|summarize\s+(?:what\s+you\s+know\s+about\s+me(?:self)?|our\s+conversation|this\s+conversation)|"
     r"list\s+(?:my|all)\s+(?:facts|preferences|details))"
@@ -229,6 +244,9 @@ class SessionMemory:
         alias = {
             "language": "favorite_language",
             "programming_language": "favorite_language",
+            "favorite_programming_language": "favorite_language",
+            "favourite_programming_language": "favorite_language",
+            "favourite_language": "favorite_language",
             "college": "institution",
             "university": "institution",
             "startup": "startup_name",
@@ -333,20 +351,27 @@ class SessionMemory:
                 if self.set_preference("conversation_style", m_style.group(1).lower(), source_role="user", source_message_id=mid):
                     events.append("set:conversation_style")
 
-            # Skip favorite_language extraction if clause is actually about conversation style
+            # Skip favorite_language extraction unless explicitly a programming language
             if not m_style:
-                m_lang = _FAV_LANG_RE.search(clause)
-                if m_lang:
-                    cand = m_lang.group(1).strip()
-                    if cand.lower() not in _FILLER_VALUES and cand.lower() not in ("casual", "formal", "short", "brief", "concise", "detailed"):
-                        if self.set_preference("favorite_language", cand, source_role="user", source_message_id=mid):
-                            events.append("set:favorite_language")
+                m_exp_lang = _EXPLICIT_PROG_LANG_RE.search(clause)
+                m_pref_lang = _PREFER_LANG_RE.search(clause) if not m_exp_lang else None
+                cand = ""
+                if m_exp_lang:
+                    cand = m_exp_lang.group(1).strip()
+                elif m_pref_lang:
+                    raw_c = m_pref_lang.group(1).strip()
+                    if raw_c.lower() in _KNOWN_PROG_LANGS:
+                        cand = raw_c
+                if cand and cand.lower() not in _FILLER_VALUES:
+                    if self.set_preference("favorite_language", cand, source_role="user", source_message_id=mid):
+                        events.append("set:favorite_language")
 
             m_hlang = _HNG_LANG_RE.search(clause)
             if m_hlang:
-                cand = m_hlang.group(1).strip()
-                if cand.lower() not in _FILLER_VALUES:
-                    if self.set_preference("favorite_language", cand, source_role="user", source_message_id=mid):
+                raw_hc = m_hlang.group(1).strip()
+                is_explicit_hlang = "programming language" in low or "language" in low
+                if (raw_hc.lower() in _KNOWN_PROG_LANGS or is_explicit_hlang) and raw_hc.lower() not in _FILLER_VALUES:
+                    if self.set_preference("favorite_language", raw_hc, source_role="user", source_message_id=mid):
                         events.append("set:favorite_language")
 
             m_sp = _STARTUP_RE.search(clause)
@@ -378,7 +403,14 @@ class SessionMemory:
             return None
 
         low = q.lower()
-        is_summary = "summarize" in low or "what have i told you" in low or "what do you remember" in low or "what you know" in low
+        is_summary = (
+            "summarize" in low
+            or "what have i told you" in low
+            or "what have i explicitly told you" in low
+            or "what do you remember" in low
+            or "what do you know" in low
+            or "what you know" in low
+        )
         requested = [(key, label) for key, label, pat in _QUERY_FIELD_MAP if re.search(pat, q, re.I)]
 
         # If asking for a general summary / recall with no specific field list
