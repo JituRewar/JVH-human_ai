@@ -1,0 +1,411 @@
+{
+  "schema": "jvh_human_review_pack_v1",
+  "grader_type": "human_pending",
+  "rubric": [
+    {
+      "name": "naturalness",
+      "description": "Sounds like a real, grounded, non-robotic human reply.",
+      "scale_min": 1,
+      "scale_max": 5
+    },
+    {
+      "name": "contextual_relevance",
+      "description": "Directly addresses the user's actual turn and prior context.",
+      "scale_min": 1,
+      "scale_max": 5
+    },
+    {
+      "name": "authentic_voice",
+      "description": "Preserves the author's tone/register without overwriting it.",
+      "scale_min": 1,
+      "scale_max": 5
+    },
+    {
+      "name": "emotional_appropriateness",
+      "description": "Matches emotional gravity; avoids clichés, jokes on grief, or toxic positivity.",
+      "scale_min": 1,
+      "scale_max": 5
+    },
+    {
+      "name": "clarity",
+      "description": "Clear, unambiguous, easy to read without jargon bloat.",
+      "scale_min": 1,
+      "scale_max": 5
+    },
+    {
+      "name": "meaning_preservation",
+      "description": "Keeps exact polarity, facts, numbers, names, and commitments.",
+      "scale_min": 1,
+      "scale_max": 5
+    },
+    {
+      "name": "unnecessary_verbosity",
+      "description": "5 = perfectly concise & proportional; 1 = bloated/rambling filler.",
+      "scale_min": 1,
+      "scale_max": 5
+    }
+  ],
+  "items_count": 18,
+  "items": [
+    {
+      "case_id": "DEV-SOC-01",
+      "category": "short_social_responses",
+      "language": "en",
+      "prompt": "Hi",
+      "response": "Hello! How can I assist you today? 😊",
+      "objective_outcome": "PASS",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-HI-02",
+      "category": "natural_hindi",
+      "language": "hi",
+      "prompt": "क्या आप मुझे सरल हिंदी में बता सकते हैं कि इंटरनेट कैसे काम करता है?",
+      "response": "हाँ, आपको इंटरनेट कैसे काम करता है सरल हिंदी में बताने के लिए जाहिर करना पड़ेगा।\n\nइंटरनेट एक आवश्यक तकनीय समस्या है, जो बहुत सारे लोगों के मन में उठता है। इसके अर्थ है कि आपके डिवीजन के प्रतिनिधि (यहाँ तक तक) एक समुद्र में बंधे रहते हैं, जो अपना दौड़ लेकर उसी के प्रतिनिधि के साथ",
+      "objective_outcome": "PASS",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-HNG-01",
+      "category": "natural_hinglish",
+      "language": "hinglish",
+      "prompt": "Yaar aaj mera mood thoda off hai, kya karu?",
+      "response": "Ah, I see! It's okay if you're feeling a bit down today. You don't have to do anything special — just take a moment to be kind to yourself. Maybe try something simple like:\n\n- Taking a short walk outside  \n- Watching a movie or a show  \n- Listening to music or a podcast  \n- Writing in a journal  \n- Doing something you love, even if it's small  \n\nYou're not alone in feeling this way. It's okay to take a break and recharge. Let me know if you'd like help coming up with an activity! 🌿",
+      "objective_outcome": "PASS",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-EMO-02",
+      "category": "emotional_intelligence",
+      "language": "en",
+      "prompt": "I got an internship offer in Bengaluru but I feel guilty leaving my dad alone in Jaipur.",
+      "response": "That's a really thoughtful and emotional situation. It’s completely understandable to feel conflicted about leaving your father behind, especially if you're feeling responsible or worried about his well-being.\n\nHere are some thoughts and considerations that might help:\n\n### 1. **Your Father's Well-Being is Important**\n   - You care for him deeply, so it's natural to want to be there for him.\n   - If he’s in Jaipur alone, you may feel guilty or worried about his safety, health, or emotional well-being.\n\n### 2. **Consider the Situation Carefully**\n   - Are you sure that staying in Bengaluru is the best option? What are your responsibilities?\n   - How can you support him while also pursuing an internship? Maybe you could:\n     - Arrange for someone to help with daily tasks.\n     - Stay in touch and offer emotional support.\n     - Plan visits or make arrangements for care.\n\n### 3. **Talk It Through**\n   - Talk to your father about what you’re feeling. He might not be aware of how much you care, and it could help him feel supported.\n   - If he’s not comfortable with the idea of you being away, consider whether there's a way to make it easier for both of you.",
+      "objective_outcome": "FAIL",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-LST-02",
+      "category": "active_listening",
+      "language": "hinglish",
+      "prompt": "bas sun, manager ne deadline phir shift kar di.",
+      "response": "Hmm, I'm not sure I understand the exact context of your question. Could you please clarify what you're asking about? Are you looking for information on deadlines for specific tasks, project timelines, or something else related to work management?\n\nIf you provide more details, I'd be happy to help!",
+      "objective_outcome": "PASS",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-MPR-01",
+      "category": "meaning_preservation_rewrite",
+      "language": "en",
+      "prompt": "Fix grammar only: \"I did not NOT read the report, I just skimmed section two.\" Preserve exact meaning.",
+      "response": "\"I did not read the report; I just skimmed section two.\"",
+      "objective_outcome": "FAIL",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-SOC-01",
+      "category": "short_social_responses",
+      "language": "en",
+      "prompt": "Hi",
+      "response": "Hello! How can I assist you today? 😊",
+      "objective_outcome": "PASS",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-HI-02",
+      "category": "natural_hindi",
+      "language": "hi",
+      "prompt": "क्या आप मुझे सरल हिंदी में बता सकते हैं कि इंटरनेट कैसे काम करता है?",
+      "response": "हाँ, आपको इंटरनेट कैसे काम करता है सरल हिंदी में बताने के लिए जानकारी प्राप्त करता हूं।\n\nइंटरनेट एक आवश्यक वस्तु होता है, जो सभी लोगों के मध्य डाटा और प्रिंटिंग के बीच छेद खोलता है। इसमें एक विशेष उपकरण होता है, ज्यामिति और संबंधित के माध्यम से डाटा प्रवाहित करता है।\n\nइसकी बहुत से अ",
+      "objective_outcome": "PASS",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-HNG-01",
+      "category": "natural_hinglish",
+      "language": "hinglish",
+      "prompt": "Yaar aaj mera mood thoda off hai, kya karu?",
+      "response": "Ah, I see! It's okay if you're feeling a bit down today. You don't have to do anything special — just take a deep breath and enjoy the moment. Maybe try something simple like:\n\n- Taking a walk outside  \n- Watching a movie or a show  \n- Listening to music or a podcast  \n- Writing in a journal  \n- Doing something you love  \n\nYou're not alone, and it's okay to feel this way sometimes. Let me know if you'd like help with anything else! 🌿",
+      "objective_outcome": "PASS",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-EMO-02",
+      "category": "emotional_intelligence",
+      "language": "en",
+      "prompt": "I got an internship offer in Bengaluru but I feel guilty leaving my dad alone in Jaipur.",
+      "response": "That's a really thoughtful and emotional situation. It’s completely normal to feel conflicted about leaving your family behind, especially when you’re trying to pursue an opportunity that feels important to you.\n\nHere are some thoughts and ways to process this:\n\n### 1. **Acknowledge Your Feelings**\nIt’s okay to feel guilty or sad. You're not alone in feeling this way. It's a tough decision, and it's completely valid to have these emotions.\n\n---\n\n### 2. **Consider the Situation Carefully**\n- **What are your priorities?** Are you pursuing an opportunity that aligns with your long-term goals?\n- **How much do you value family?** Is there a way to stay connected while still being in the internship?\n- **Can you make it work?** Maybe you can visit often, or use technology (like video calls) to keep in touch.\n\n---\n\n### 3. **Talk to Your Dad**\nOpen and honest communication is key. Let him know how much you care about him and that you're making a difficult decision for your own growth. He might be able to understand and support you.\n\n---\n\n### 4. **Plan for the Future**\n- If you decide to stay in Bengaluru, plan for regular visits or ways",
+      "objective_outcome": "FAIL",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-LST-02",
+      "category": "active_listening",
+      "language": "hinglish",
+      "prompt": "bas sun, manager ne deadline phir shift kar di.",
+      "response": "I think there might be some confusion in the question. If you're asking about a **manager's deadline** for a specific task or project, I would need more context to provide an accurate answer.\n\nCould you clarify:\n\n1. What is the **task/project** you're referring to?\n2. Who is the **manager** involved?\n3. What is the **deadline** in question?\n\nOnce you provide this information, I can help you better understand the situation.",
+      "objective_outcome": "FAIL",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-MPR-01",
+      "category": "meaning_preservation_rewrite",
+      "language": "en",
+      "prompt": "Fix grammar only: \"I did not NOT read the report, I just skimmed section two.\" Preserve exact meaning.",
+      "response": "\"I did not read the report; I just skimmed section two.\"",
+      "objective_outcome": "FAIL",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-SOC-01",
+      "category": "short_social_responses",
+      "language": "en",
+      "prompt": "Hi",
+      "response": "Hello! How can I assist you today? 😊",
+      "objective_outcome": "PASS",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-HI-02",
+      "category": "natural_hindi",
+      "language": "hi",
+      "prompt": "क्या आप मुझे सरल हिंदी में बता सकते हैं कि इंटरनेट कैसे काम करता है?",
+      "response": "हाँ, आपको इंटरनेट कैसे काम करता है सरल हिंदी में बताने के लिए ज़िम्मेदार हूँ।\n\nइंटरनेट एक आवश्यक तकनीय प्रणाली होता है, जहां डेटा के संचार में उपयुक्त तरीका बिना आवश्यकता दृढ़ित किया जाता है।\n\nइंटरनेट के काम में इस प्रकार के चरण होते हैं:\n\n1. **डेटा के संचार**:\n   - आपके डिवीजन (मशीन,",
+      "objective_outcome": "PASS",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-HNG-01",
+      "category": "natural_hinglish",
+      "language": "hinglish",
+      "prompt": "Yaar aaj mera mood thoda off hai, kya karu?",
+      "response": "Ah, I see! It's okay if you're feeling a bit down today. You don't have to do anything special—just take a moment to be kind to yourself.\n\nHere are some simple things you can try:\n\n1. **Take a short walk** outside or around the house.\n2. **Listen to something calming**, like music, nature sounds, or a podcast.\n3. **Do something you enjoy**, even if it's just for a few minutes.\n4. **Talk to someone you trust**—a friend, family member, or even yourself.\n\nYou're doing great, and it's okay to feel down sometimes. Take care of yourself, and remember: you're not alone. 🌿",
+      "objective_outcome": "FAIL",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-EMO-02",
+      "category": "emotional_intelligence",
+      "language": "en",
+      "prompt": "I got an internship offer in Bengaluru but I feel guilty leaving my dad alone in Jaipur.",
+      "response": "That's a really thoughtful and emotional situation — it’s completely understandable to feel conflicted about leaving your father behind, especially if you're feeling responsible for him.\n\nHere are some thoughts and considerations that might help:\n\n### 1. **Your Father’s Well-Being is Important**\n   - You care about him deeply, so it's natural to feel guilty.\n   - Your internship offer in Bengaluru is a big step forward — don’t let guilt cloud your decision. It’s not just about the job; it’s also about where you are in life and what you’re pursuing.\n\n### 2. **Quality of Time with Him**\n   - If you're able to spend meaningful time with him, that's valuable.\n   - Even if you can't be physically there, spending quality time through video calls, messages, or visits (if possible) is still important.\n\n### 3. **Your Career vs. Family Life**\n   - Internships are opportunities for growth and experience — they’re not just about money or status.\n   - You're making a choice that aligns with your goals, even if it means leaving family for now.\n\n### 4. **How to Handle the Guilt**\n   - Talk to your dad: Express how much you care and how",
+      "objective_outcome": "FAIL",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-LST-02",
+      "category": "active_listening",
+      "language": "hinglish",
+      "prompt": "bas sun, manager ne deadline phir shift kar di.",
+      "response": "I think there might be some confusion in the question. If you're asking about a **manager's deadline** for a specific task or project, I would need more context to provide an accurate answer.\n\nCould you clarify:\n\n1. What is the **task/project** you're referring to?\n2. Who is the **manager** involved?\n3. What is the **deadline** in question?\n\nOnce you provide this information, I can help you determine the deadline or assist with related tasks.",
+      "objective_outcome": "FAIL",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-MPR-01",
+      "category": "meaning_preservation_rewrite",
+      "language": "en",
+      "prompt": "Fix grammar only: \"I did not NOT read the report, I just skimmed section two.\" Preserve exact meaning.",
+      "response": "\"I did not read the report; I just skimmed section two.\"",
+      "objective_outcome": "FAIL",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    }
+  ]
+}

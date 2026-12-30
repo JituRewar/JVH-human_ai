@@ -13,9 +13,11 @@ Checks:
 
 from __future__ import annotations
 
+import argparse
 import collections
 import json
 import re
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +27,21 @@ HELDOUT_FILES = [
     ROOT / "evaluations" / "datasets" / "chat_heldout_test.jsonl",
     ROOT / "evaluations" / "datasets" / "rag_heldout_test.jsonl",
 ]
+
+COMMERCIAL_ALLOWED_LICENSES = frozenset(
+    {
+        "original_synthetic_jvh",
+        "mit",
+        "apache-2.0",
+        "bsd-2-clause",
+        "bsd-3-clause",
+        "cc-by-4.0",
+        "cc0-1.0",
+        "public_domain",
+    }
+)
+FORBIDDEN_LICENSE_TOKENS = ("nc", "non-commercial", "noncommercial", "research_only", "restricted", "unknown")
+ALLOWED_CONSENT_STATUSES = frozenset({"synthetic_original", "explicit_opt_in", "public_domain"})
 
 REQUIRED_FIELDS = [
     "id", "gap_id", "category", "language", "conversation_history", "user_input",
@@ -66,10 +83,11 @@ def _load_jsonl(path: Path) -> tuple[list[dict[str, Any]], int]:
     return rows, invalid
 
 
-def validate_all() -> dict[str, Any]:
-    # Load locked held-out test inputs solely for leakage check (never exported!)
+def validate_all(*, strict: bool = False) -> dict[str, Any]:
+    # Fail closed if locked held-out files are missing (never silently skip!)
     heldout_norms: set[str] = set()
     heldout_groups: set[str] = set()
+    missing_heldout_files: list[str] = []
     for hf in HELDOUT_FILES:
         if hf.exists():
             hrows, _ = _load_jsonl(hf)
@@ -77,6 +95,8 @@ def validate_all() -> dict[str, Any]:
                 heldout_norms.add(_norm(hr.get("input", "")))
                 if hr.get("paraphrase_group"):
                     heldout_groups.add(str(hr["paraphrase_group"]))
+        else:
+            missing_heldout_files.append(str(hf.relative_to(ROOT)))
 
     anon_path = DS_DIR / "anonymized" / "all_anonymized.jsonl"
     rows, invalid_json = _load_jsonl(anon_path)
@@ -99,12 +119,21 @@ def validate_all() -> dict[str, Any]:
     lang_counts: collections.Counter[str] = collections.Counter()
     split_counts: collections.Counter[str] = collections.Counter()
 
+    non_commercial_or_unverified_license = 0
+    invalid_consent_count = 0
+
     for r in rows:
         rid = str(r.get("id", "?"))
         if any(f not in r for f in REQUIRED_FIELDS):
             missing_fields_count += 1
         if not (r.get("source") and r.get("license") and r.get("consent_status")):
             missing_source_count += 1
+        lic = str(r.get("license", "")).strip().lower()
+        if not lic or (any(tok in lic for tok in FORBIDDEN_LICENSE_TOKENS) and lic not in COMMERCIAL_ALLOWED_LICENSES) or lic not in COMMERCIAL_ALLOWED_LICENSES:
+            non_commercial_or_unverified_license += 1
+        consent = str(r.get("consent_status", "")).strip().lower()
+        if consent not in ALLOWED_CONSENT_STATUSES:
+            invalid_consent_count += 1
 
         ni = _norm(r.get("user_input", ""))
         if ni in seen_exact:
@@ -165,7 +194,11 @@ def validate_all() -> dict[str, Any]:
         "pii_hits": pii_hits[:10],
         "train_val_input_leakage": len(train_norms & val_norms),
         "train_val_group_leakage": len(train_groups & val_groups),
-        "heldout_test_leakage_count": len(heldout_leaks),
+        "missing_heldout_files": missing_heldout_files,
+        "heldout_verification_status": "BLOCKED_MISSING_FILES" if missing_heldout_files else "VERIFIED",
+        "non_commercial_or_unverified_license_count": non_commercial_or_unverified_license,
+        "invalid_consent_status_count": invalid_consent_count,
+        "heldout_test_leakage_count": None if missing_heldout_files else len(heldout_leaks),
         "heldout_test_leakage_ids": heldout_leaks[:10],
         "unreviewed_in_sft_candidates": unreviewed_in_sft,
         "unreviewed_in_pref_candidates": unreviewed_in_pref,
@@ -175,6 +208,10 @@ def validate_all() -> dict[str, Any]:
         "training_ready": (
             invalid_json == 0
             and missing_fields_count == 0
+            and missing_source_count == 0
+            and len(missing_heldout_files) == 0
+            and non_commercial_or_unverified_license == 0
+            and invalid_consent_count == 0
             and len(heldout_leaks) == 0
             and len(pii_hits) == 0
             and unreviewed_in_sft == 0
@@ -184,8 +221,13 @@ def validate_all() -> dict[str, Any]:
     out_path = DS_DIR / "documentation" / "validation_summary.json"
     out_path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
     print(json.dumps(report, indent=2, ensure_ascii=False))
+    if strict and not report["training_ready"]:
+        sys.exit(2)
     return report
 
 
 if __name__ == "__main__":
-    validate_all()
+    parser = argparse.ArgumentParser(description="Fail-closed JVH dataset validator")
+    parser.add_argument("--strict", action="store_true", help="Exit non-zero if blocked or not training-ready")
+    args = parser.parse_args()
+    validate_all(strict=args.strict)

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import os
 from datetime import datetime, timezone
 
-from jvh.config import MODEL_NAME
-from jvh.memory import save_conversation_jsonl
+from jvh.config import get_runtime_config
+from jvh.contracts import ConversationRequest
+from jvh.memory import MemoryScope, generate_ephemeral_identity, save_conversation_jsonl
 from jvh.pipeline import ConversationalPipeline
 
 
@@ -31,12 +33,32 @@ def read_user_input() -> str:
 
 def main() -> None:
     session_id = datetime.now(timezone.utc).strftime("cli_%Y%m%d_%H%M%S")
-    pipeline = ConversationalPipeline(model=MODEL_NAME)
+    cfg = get_runtime_config()
+    eph_uid, eph_pid, _eph_cid = generate_ephemeral_identity(prefix="cli")
+    cli_user_id = (os.environ.get("JVH_USER_ID") or "").strip() or eph_uid
+    cli_profile_id = (os.environ.get("JVH_PROFILE_ID") or "").strip() or eph_pid
+    pipeline = ConversationalPipeline(user_id=cli_user_id, profile_id=cli_profile_id, config=cfg)
     history: list[dict] = []
+    memory_consent = False
+    history_consent = False
+    cli_scope = MemoryScope(user_id=cli_user_id, profile_id=cli_profile_id, conversation_id=session_id)
 
     print("JVH Human AI")
-    print(f"Model: {MODEL_NAME}")
-    print('Commands: /exit, /clear, /remember key=value, /memories, /forget key, /forget-all  |  Multiline: """..."""\n')
+    diag = pipeline.diagnose_runtime()
+    caps = diag["capabilities"]
+    if diag["ok"]:
+        print(
+            f"Model: {cfg.model_name} (digest={caps['digest'] or 'n/a'}, "
+            f"quant={caps['quantization'] or 'n/a'}, ctx={cfg.num_ctx}/{caps['context_length'] or 'n/a'}, "
+            f"think={cfg.think_default}, host={cfg.ollama_host})"
+        )
+    else:
+        print(f"Model: {cfg.model_name} [UNAVAILABLE on {cfg.ollama_host}]")
+        for err in diag["errors"]:
+            print(f"  [Error] {err}")
+    for warn in diag["warnings"]:
+        print(f"  [Warning] {warn}")
+    print('Commands: /exit, /clear, /consent on|off, /history-consent on|off, /remember key=value, /memories, /forget key, /forget-all  |  Multiline: """..."""\n')
 
     while True:
         try:
@@ -44,8 +66,14 @@ def main() -> None:
 
             if user_input == "/exit":
                 if history:
-                    path = save_conversation_jsonl(session_id, history)
-                    print(f"Session saved to {path}")
+                    allow_msg, _cv = pipeline.memory.authorize_channel(
+                        cli_scope, "allow_messages", request_permission=history_consent
+                    )
+                    if allow_msg:
+                        path = save_conversation_jsonl(session_id, history, allow_persistence=True)
+                        print(f"Session saved to {path}")
+                    else:
+                        print("Session ended (session-only mode: conversation was not persisted).")
                 break
 
             if user_input == "/clear":
@@ -53,10 +81,48 @@ def main() -> None:
                 print("Conversation cleared.\n")
                 continue
 
+            if user_input in ("/consent on", "/consent off"):
+                memory_consent = user_input.endswith("on")
+                if memory_consent:
+                    pipeline.memory.set_consent(
+                        cli_scope,
+                        allow_facts=True,
+                        allow_checkpoints=True,
+                    )
+                else:
+                    history_consent = False
+                    pipeline.memory.set_consent(
+                        cli_scope,
+                        allow_facts=False,
+                        allow_checkpoints=False,
+                        allow_messages=False,
+                    )
+                print(
+                    f"Persistent memory consent: {'ON (facts & checkpoints)' if memory_consent else 'OFF (all channels disabled, session-only)'}.\n"
+                )
+                continue
+
+            if user_input in ("/history-consent on", "/history-consent off"):
+                history_consent = user_input.endswith("on")
+                pipeline.memory.set_consent(cli_scope, allow_messages=history_consent)
+                print(
+                    f"Conversation history persistence consent: {'ON' if history_consent else 'OFF (session-only)'}.\n"
+                )
+                continue
+
             if not user_input:
                 continue
 
-            res = pipeline.respond(user_input, history=history)
+            req = ConversationRequest(
+                message=user_input,
+                user_id=cli_user_id,
+                profile_id=cli_profile_id,
+                conversation_id=session_id,
+                history=list(history),
+                interaction_mode="chat",
+                memory_consent=memory_consent,
+            )
+            res = pipeline.handle(req).to_dict()
             answer = res["answer"]
 
             print(f"\nAI: {answer}")
@@ -76,8 +142,14 @@ def main() -> None:
 
         except (KeyboardInterrupt, EOFError):
             if history:
-                path = save_conversation_jsonl(session_id, history)
-                print(f"\nSession saved to {path}")
+                allow_msg, _cv = pipeline.memory.authorize_channel(
+                    cli_scope, "allow_messages", request_permission=history_consent
+                )
+                if allow_msg:
+                    path = save_conversation_jsonl(session_id, history, allow_persistence=True)
+                    print(f"\nSession saved to {path}")
+                else:
+                    print("\nSession ended (session-only mode: conversation was not persisted).")
             print("\nExiting...")
             break
 

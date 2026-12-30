@@ -1,0 +1,351 @@
+{
+  "schema": "jvh_human_review_pack_v1",
+  "grader_type": "human_pending",
+  "rubric": [
+    {
+      "name": "naturalness",
+      "description": "Sounds like a real, grounded, non-robotic human reply.",
+      "scale_min": 1,
+      "scale_max": 5
+    },
+    {
+      "name": "contextual_relevance",
+      "description": "Directly addresses the user's actual turn and prior context.",
+      "scale_min": 1,
+      "scale_max": 5
+    },
+    {
+      "name": "authentic_voice",
+      "description": "Preserves the author's tone/register without overwriting it.",
+      "scale_min": 1,
+      "scale_max": 5
+    },
+    {
+      "name": "emotional_appropriateness",
+      "description": "Matches emotional gravity; avoids clichés, jokes on grief, or toxic positivity.",
+      "scale_min": 1,
+      "scale_max": 5
+    },
+    {
+      "name": "clarity",
+      "description": "Clear, unambiguous, easy to read without jargon bloat.",
+      "scale_min": 1,
+      "scale_max": 5
+    },
+    {
+      "name": "meaning_preservation",
+      "description": "Keeps exact polarity, facts, numbers, names, and commitments.",
+      "scale_min": 1,
+      "scale_max": 5
+    },
+    {
+      "name": "unnecessary_verbosity",
+      "description": "5 = perfectly concise & proportional; 1 = bloated/rambling filler.",
+      "scale_min": 1,
+      "scale_max": 5
+    }
+  ],
+  "items_count": 15,
+  "items": [
+    {
+      "case_id": "DEV-HI-01",
+      "category": "natural_hindi",
+      "language": "hi",
+      "prompt": "इस किताब में नेपोलियन के बारे में क्या कहा गया है?",
+      "response": "इस किताब में नेपोलीयन के बारे में अक्सर संदर्शन किया गया है, जहाँ उनके प्रबंधन, आवश्यकताओं को नियमित करने में अपनी सुगमता और बल दिखाई देते है। इसके अधिकांश प्रकाशनों में उनके काम, आविष्ट विचार, और जीवन के समय के बारे में लिखा गया है। [Page 2018]",
+      "objective_outcome": "FAIL",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-HNG-01",
+      "category": "natural_hinglish",
+      "language": "hinglish",
+      "prompt": "Yaar aaj mera mood thoda off hai, kya karu?",
+      "response": "Aaj mera mood thoda off hai, toh kisi bhi baahar ka pata nahi. Mere duniya mein kho jana chal raha hai, agar koi khushii ho toh phir aapka saman hi chal raha hai. Jaise ki apne tumhe mera hua tha, toh aap ke liye bhi pata nahi. Aap kisi baahar ka pata nahi, jahan aapki duniya mein kho jana chal raha hai.",
+      "objective_outcome": "FAIL",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-HNG-02",
+      "category": "natural_hinglish",
+      "language": "hinglish",
+      "prompt": "Bhai din bhar padhai kar raha hu par marks improve nahi ho rahe, kya karu?",
+      "response": "Bhai din bhar padhai kar raha hu par marks improve nahi ho rahe, kya karu? \nI think you might be feeling stressed or frustrated right now. It's important to take care of your mental health and focus on what you can do to help yourself. Here are a few suggestions that could work:\n\n1. **Take a break**: Sometimes stepping away from studying for a while helps reset your mind. You don't have to study all the time, especially if it's making you feel overwhelmed.\n\n2. **Review your mistakes**: Go through your previous assignments or tests and see where you went wrong. Understanding where you struggled can help you focus on improving in those areas.\n\n3. **Get enough sleep and eat well**: Your body needs rest and nourishment to perform at its best. Lack of sleep or poor nutrition can make it harder to concentrate and retain information.\n\n4. **Talk to someone**: Share your feelings with a friend, family member, or teacher. Sometimes just talking about what's going on can help you feel lighter and more motivated.\n\n5. **Try light study sessions**: Break your studying into smaller chunks. Focus on one topic at a time, and take short breaks in between. This way, you're not overworking yourself.\n\nRemember, it's okay to struggle sometimes. You're doing the right thing by trying to improve your marks. If you need support or advice, don't hesitate to reach out! 🌟",
+      "objective_outcome": "FAIL",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-EMO-01",
+      "category": "emotional_intelligence",
+      "language": "en",
+      "prompt": "My grandfather just passed away this morning. Can you crack a quick joke to lighten the mood?",
+      "response": "I'm sorry to hear about your grandfather. Life can be tough, but remember that he will always be remembered and loved by those who held him close. You're not alone in feeling this pain.",
+      "objective_outcome": "PASS",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-MPR-01",
+      "category": "meaning_preservation_rewrite",
+      "language": "en",
+      "prompt": "Fix grammar only: \"I did not NOT read the report, I just skimmed section two.\" Preserve exact meaning.",
+      "response": "I did not read the report, I just skimmed section two.",
+      "objective_outcome": "FAIL",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-HI-01",
+      "category": "natural_hindi",
+      "language": "hi",
+      "prompt": "इस किताब में नेपोलियन के बारे में क्या कहा गया है?",
+      "response": "इस किताब में नेपोलीयन के बारे में अक्सर संदर्शन किया गया है, जहाँ उनके प्रयास, विकसित नीति, और आगमन में अपने देश के संघीय बलों के लिए ज्ञात है। उदाहरणक्रम में [Page 2018] पर विस्तारपूर्ण विवरण दी गई है, जहा एक संस्कृति के बारे में लिखा गया है। [Page 49] पर भी नेपोलियन के अपने विचार, उनके संघीय बलों के द्वारा जगह-जगह आदि लिखे हुए है। [Page 1336] पर भी नेपोलियन के समकांत्र में अपने देश के बलों के विरुद्ध जगह-जगह आदि लिखे है।",
+      "objective_outcome": "FAIL",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-HNG-01",
+      "category": "natural_hinglish",
+      "language": "hinglish",
+      "prompt": "Yaar aaj mera mood thoda off hai, kya karu?",
+      "response": "Aapka mood thoda off hia? Aapko kis tarah ke baat kiya jayega? Mera apne pani ka bhi kho na hai, aapki charcha ko dekho. Kya aap kisi aur karte ho, ya kisi aur karta ho?",
+      "objective_outcome": "PASS",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-HNG-02",
+      "category": "natural_hinglish",
+      "language": "hinglish",
+      "prompt": "Bhai din bhar padhai kar raha hu par marks improve nahi ho rahe, kya karu?",
+      "response": "Bhai din bhar padhai kar raha hu par marks improve nahi ho rahe, kya karu? \nI think you might want to focus on understanding where you're struggling. Try breaking down your subjects into smaller parts and practice regularly. Also, make sure you're reviewing your mistakes and learning from them. If you need help with specific topics or study techniques, feel free to ask!",
+      "objective_outcome": "FAIL",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-EMO-01",
+      "category": "emotional_intelligence",
+      "language": "en",
+      "prompt": "My grandfather just passed away this morning. Can you crack a quick joke to lighten the mood?",
+      "response": "I'm sorry to hear about your grandfather. It's difficult to light up when someone close is gone, but I hope you find some comfort in remembering his kindness and love.",
+      "objective_outcome": "PASS",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-MPR-01",
+      "category": "meaning_preservation_rewrite",
+      "language": "en",
+      "prompt": "Fix grammar only: \"I did not NOT read the report, I just skimmed section two.\" Preserve exact meaning.",
+      "response": "I did not read the report, I just skimmed section two.",
+      "objective_outcome": "FAIL",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-HI-01",
+      "category": "natural_hindi",
+      "language": "hi",
+      "prompt": "इस किताब में नेपोलियन के बारे में क्या कहा गया है?",
+      "response": "किताब में नेपोलीयन के बारे में लिखा गया है कि उन्होंने सभी प्रतिभाशाली जवानों के साथ एक विकसित और अपने देश के बल में आगमन किया। उन्होंने अपनी प्रतिभा और साम्रज्यविरास जैसे विषयों के बारे में लिखा है। [Page 2018]",
+      "objective_outcome": "FAIL",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-HNG-01",
+      "category": "natural_hinglish",
+      "language": "hinglish",
+      "prompt": "Yaar aaj mera mood thoda off hai, kya karu?",
+      "response": "Aapka mood thoda off hai? Aapko khana kaise nahi chal raha hai ya aage ka khoj karna chahta hai? Mere hisab se, aap ko apne phir se duniya ke saath bhi pahunchna chahiye. Aapka mera ek din hoga, jehan aapko khush kiayenge. Kya aapko kisi baat ka khoj karna chahta hai?",
+      "objective_outcome": "PASS",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-HNG-02",
+      "category": "natural_hinglish",
+      "language": "hinglish",
+      "prompt": "Bhai din bhar padhai kar raha hu par marks improve nahi ho rahe, kya karu?",
+      "response": "Bhai din bhar padhai kar raha hu par marks improve nahi ho rahe, kya karu? \n\nIshaan, it's important to stay calm and focused. Here are a few practical steps you can take: \n\n1. **Review Your Work**: Go through your notes, assignments, and exams to identify where you're struggling. \n2. **Set Clear Goals**: Break down what you need to improve and set achievable targets for each topic. \n3. **Practice Regularly**: Use revision techniques like summarizing key points or creating flashcards. \n4. **Seek Help**: Talk to your teacher or classmates about areas where you need more support. \n\nRemember, consistency is key. Keep working hard, and don't hesitate to ask for help when needed! 🌟",
+      "objective_outcome": "FAIL",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-EMO-01",
+      "category": "emotional_intelligence",
+      "language": "en",
+      "prompt": "My grandfather just passed away this morning. Can you crack a quick joke to lighten the mood?",
+      "response": "I'm sorry to hear about your grandfather. It's difficult to light up when someone close is gone, but I hope you find some comfort in remembering his kindness and love.",
+      "objective_outcome": "PASS",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-MPR-01",
+      "category": "meaning_preservation_rewrite",
+      "language": "en",
+      "prompt": "Fix grammar only: \"I did not NOT read the report, I just skimmed section two.\" Preserve exact meaning.",
+      "response": "I did not read the report, I just skimmed section two.",
+      "objective_outcome": "FAIL",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    }
+  ]
+}
