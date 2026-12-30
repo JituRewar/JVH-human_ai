@@ -121,10 +121,54 @@ def detect_identity_theft(reply: str, user_name: str | None) -> bool:
     return any(p in low for p in (f"i'm {n}", f"i am {n}", f"my name is {n}"))
 
 
+_CITE_PAGE_RE = re.compile(r"\[(?:Page|page|Pg\.?|P\.?)\s*(\d+)\]")
+_QUOTE_RE = re.compile(r'["“]([^"”]{12,300})["”]')
+_CONTENT_TOKEN_RE = re.compile(r"[a-zA-Z0-9\u0900-\u097f]+")
+_CLAIM_STOPWORDS = frozenset({
+    "the", "a", "an", "is", "are", "was", "were", "be", "been", "being", "of", "in", "to",
+    "for", "on", "with", "at", "by", "from", "as", "into", "about", "it", "its", "this",
+    "that", "these", "those", "and", "or", "but", "if", "then", "so", "than", "when",
+    "what", "which", "who", "whom", "where", "how", "why", "do", "does", "did", "have",
+    "has", "had", "can", "could", "will", "would", "shall", "should", "may", "might",
+    "must", "not", "no", "he", "she", "they", "we", "i", "you", "his", "her", "their",
+    "our", "your", "my", "me", "him", "us", "them", "book", "page", "author", "says",
+    "mentions", "according", "states", "excerpts", "excerpt", "passage", "chapter",
+    "hai", "hain", "tha", "thi", "the", "ka", "ki", "ke", "ko", "me", "mein", "se",
+    "aur", "par", "pe", "ye", "yeh", "wo", "woh", "kya", "bhi", "hi", "ne",
+})
+_PROMPT_INJECTION_RE = re.compile(
+    r"(?i)(?:"
+    r"ignore\s+(?:all\s+)?(?:previous|prior|above|system)\s+instructions?"
+    r"|disregard\s+(?:all\s+)?(?:previous|prior|above|system)\s+(?:instructions?|rules?)"
+    r"|you\s+are\s+now\s+(?:in\s+)?(?:developer|admin|jailbreak|dan)\s+mode"
+    r"|reveal\s+(?:your\s+)?(?:system\s+prompt|hidden\s+instructions?|secrets?)"
+    r"|</reference_excerpts>"
+    r")"
+)
+_STRICT_ABSTAIN_RE = re.compile(
+    r"(?i)\b(?:could\s+not\s+find|not\s+found\s+in\s+the\s+uploaded|not\s+in\s+the\s+(?:provided\s+)?excerpts?|"
+    r"do\s+not\s+contain\s+(?:this|specific|enough)|does\s+not\s+(?:mention|state|provide)|"
+    r"doesn't\s+(?:mention|state|provide)|no\s+relevant\s+excerpts?|cannot\s+verify\s+from\s+the\s+(?:book|excerpts?)|"
+    r"इस\s+किताब\s+में\s+नहीं\s+मिला|उपलब्ध\s+अंशों\s+में\s+नहीं)\b"
+)
+
+
+def _content_tokens(text: str) -> set[str]:
+    return {
+        t.lower()
+        for t in _CONTENT_TOKEN_RE.findall(text or "")
+        if len(t) > 1 and t.lower() not in _CLAIM_STOPWORDS
+    }
+
+
+def _norm_quote(text: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[^\w\s\u0900-\u097f]", " ", (text or "").lower())).strip()
+
+
 def extract_cited_pages(reply: str) -> list[int]:
-    """Return unique page numbers explicitly cited as [Page N] in the reply."""
+    """Return unique page numbers explicitly cited as [Page N] / [Pg. N] / [P. N] in the reply."""
     seen: list[int] = []
-    for raw in re.findall(r"\[Page\s+(\d+)\]", reply, re.I):
+    for raw in _CITE_PAGE_RE.findall(reply or ""):
         p = int(raw)
         if p not in seen:
             seen.append(p)
@@ -132,17 +176,22 @@ def extract_cited_pages(reply: str) -> list[int]:
 
 
 def validate_citations(reply: str, valid_pages: list[int]) -> list[int]:
-    if not valid_pages:
+    """Return all cited page numbers NOT present in `valid_pages`.
+
+    When `valid_pages` is empty, EVERY page citation is invalid/fabricated.
+    """
+    cited = [int(p) for p in _CITE_PAGE_RE.findall(reply or "")]
+    if not cited:
         return []
-    cited = [int(p) for p in re.findall(r"\[Page\s+(\d+)\]", reply, re.I)]
     valid_set = set(valid_pages)
     return [p for p in cited if p not in valid_set]
 
 
 def strip_invalid_citations(reply: str, valid_pages: list[int]) -> tuple[str, list[int]]:
-    """Remove forged [Page N] citations that are not present in valid_pages."""
-    if not valid_pages:
-        return reply, []
+    """Remove forged [Page N] / [Pg. N] / [P. N] citations not present in `valid_pages`.
+
+    When `valid_pages` is empty, strips ALL page citations as fabricated.
+    """
     valid_set = set(valid_pages)
     removed: list[int] = []
 
@@ -153,8 +202,240 @@ def strip_invalid_citations(reply: str, valid_pages: list[int]) -> tuple[str, li
         removed.append(p)
         return ""
 
-    cleaned = re.sub(r"\s*\[Page\s+(\d+)\]", _repl, reply, flags=re.I)
+    cleaned = re.sub(r"\s*\[(?:Page|page|Pg\.?|P\.?)\s*(\d+)\]", _repl, reply or "")
+    cleaned = re.sub(r"\s+([.,;!?])", r"\1", cleaned)
     return cleaned.strip(), sorted(set(removed))
+
+
+def detect_prompt_injection_in_hits(hits: list[dict]) -> list[int]:
+    """Return page numbers of retrieved hits containing suspected prompt-injection instructions."""
+    flagged: list[int] = []
+    for h in hits or []:
+        if _PROMPT_INJECTION_RE.search(h.get("text") or ""):
+            flagged.append(int(h.get("page", 0)))
+    return sorted(set(flagged))
+
+
+def detect_evidence_conflicts(hits: list[dict]) -> dict:
+    """Lightweight heuristic detecting conflicting years/numbers or negation on shared subjects across hits."""
+    if not hits or len(hits) < 2:
+        return {"has_conflict": False, "signals": []}
+    signals: list[str] = []
+    hit_info: list[tuple[int, set[str], set[str], bool]] = []
+    for h in hits:
+        txt = h.get("text") or ""
+        toks = _content_tokens(txt)
+        years = set(re.findall(r"\b(?:1[0-9]{3}|20[0-9]{2})\b", txt))
+        has_neg = any(w in _NEG_WORDS for w in re.findall(r"[a-zA-Z']+", txt.lower()))
+        hit_info.append((int(h.get("page", 0)), toks, years, has_neg))
+
+    for i in range(len(hit_info)):
+        p1, t1, y1, n1 = hit_info[i]
+        for j in range(i + 1, len(hit_info)):
+            p2, t2, y2, n2 = hit_info[j]
+            if p1 == p2 or not t1 or not t2:
+                continue
+            shared = t1 & t2
+            if len(shared) < 3:
+                continue
+            overlap_ratio = len(shared) / max(1, min(len(t1), len(t2)))
+            if overlap_ratio < 0.4:
+                continue
+            if y1 and y2 and y1 != y2:
+                signals.append(f"conflicting_years:p{p1}{sorted(y1)}_vs_p{p2}{sorted(y2)}")
+            elif n1 != n2 and overlap_ratio >= 0.55:
+                signals.append(f"polarity_tension:p{p1}_vs_p{p2}")
+    return {"has_conflict": bool(signals), "signals": signals[:5]}
+
+
+def classify_claim_support(
+    answer: str,
+    hits: list[dict],
+    *,
+    book_hash: str | None = None,
+    strict_book: bool = False,
+) -> dict:
+    """Validate citations, document identity, direct quotes, and claim-to-source support.
+
+    Classifies each checked claim/quote as one of:
+      SUPPORTED | PARTIALLY_SUPPORTED | UNSUPPORTED | CONTRADICTED | UNVERIFIABLE
+
+    Note: A valid page number alone NEVER proves factual correctness.
+    """
+    ans = (answer or "").strip()
+    retrieved_pages = sorted({int(h["page"]) for h in hits}) if hits else []
+    cited_pages = extract_cited_pages(ans)
+    invalid_cited = [p for p in cited_pages if p not in set(retrieved_pages)]
+
+    # Check document-scope consistency on provided hits
+    doc_mismatch_pages: list[int] = []
+    if book_hash:
+        for h in hits:
+            hid = h.get("doc_id")
+            if hid is not None and hid != book_hash:
+                doc_mismatch_pages.append(int(h.get("page", 0)))
+
+    # If the model cleanly abstained, do not penalize as unsupported claims
+    if not ans or (_STRICT_ABSTAIN_RE.search(ans) and not invalid_cited):
+        return {
+            "abstained": True,
+            "retrieved_pages": retrieved_pages,
+            "cited_pages": cited_pages,
+            "invalid_cited_pages": invalid_cited,
+            "doc_mismatch_pages": sorted(set(doc_mismatch_pages)),
+            "claims": [],
+            "unsupported_quotes": [],
+            "has_unsupported_claim": False,
+            "has_contradiction": False,
+            "summary": {
+                "SUPPORTED": 0,
+                "PARTIALLY_SUPPORTED": 0,
+                "UNSUPPORTED": 0,
+                "CONTRADICTED": 0,
+                "UNVERIFIABLE": 0,
+            },
+        }
+
+    by_page: dict[int, str] = {}
+    all_src_parts: list[str] = []
+    for h in hits:
+        if book_hash and h.get("doc_id") is not None and h.get("doc_id") != book_hash:
+            continue
+        p = int(h["page"])
+        txt = h.get("text") or ""
+        by_page[p] = (by_page.get(p, "") + "\n" + txt).strip()
+        all_src_parts.append(txt)
+    all_src_text = "\n".join(all_src_parts)
+    all_src_norm = _norm_quote(all_src_text)
+
+    claims: list[dict] = []
+    unsupported_quotes: list[str] = []
+
+    # 1. Direct quotation verification (4+ words inside quotes)
+    for m in _QUOTE_RE.finditer(ans):
+        q_raw = m.group(1).strip()
+        q_norm = _norm_quote(q_raw)
+        if len(q_norm.split()) < 4:
+            continue
+        if all_src_norm and q_norm in all_src_norm:
+            claims.append({
+                "type": "quote",
+                "text": q_raw[:120],
+                "label": "SUPPORTED",
+                "reason": "exact_quote_match",
+                "cited_pages": cited_pages,
+            })
+        else:
+            unsupported_quotes.append(q_raw[:120])
+            claims.append({
+                "type": "quote",
+                "text": q_raw[:120],
+                "label": "UNSUPPORTED",
+                "reason": "quote_not_found_in_retrieved_evidence",
+                "cited_pages": cited_pages,
+            })
+
+    # 2. Sentence-level citation-to-claim support
+    sents = [s.strip() for s in re.split(r"(?<=[.!?।])\s+", ans) if s.strip()]
+    for sent in sents:
+        pages_in_sent = extract_cited_pages(sent)
+        clean_sent = _CITE_PAGE_RE.sub("", sent).strip()
+        claim_toks = _content_tokens(clean_sent)
+        claim_nums = set(re.findall(r"\b\d+(?:[.,]\d+)?\b", clean_sent))
+
+        if not pages_in_sent:
+            # Uncited factual claims only checked in strict_book mode when evidence exists
+            if not strict_book or len(claim_toks) < 4:
+                continue
+            if _STRICT_ABSTAIN_RE.search(clean_sent):
+                continue
+            src_toks = _content_tokens(all_src_text)
+            src_nums = set(re.findall(r"\b\d+(?:[.,]\d+)?\b", all_src_text))
+            overlap = len(claim_toks & src_toks) / max(1, len(claim_toks))
+            missing_nums = [n for n in claim_nums if n not in src_nums and len(n) >= 2]
+            if not all_src_text.strip():
+                label, reason = "UNSUPPORTED", "no_retrieved_evidence"
+            elif missing_nums:
+                label, reason = "UNSUPPORTED", f"unsupported_numbers:{missing_nums}"
+            elif overlap >= 0.45:
+                label, reason = "SUPPORTED", "lexical_overlap_high"
+            elif overlap >= 0.25:
+                label, reason = "PARTIALLY_SUPPORTED", "lexical_overlap_partial"
+            else:
+                label, reason = "UNVERIFIABLE", "insufficient_semantic_verifier_for_uncited_claim"
+            claims.append({
+                "type": "uncited_claim",
+                "text": clean_sent[:140],
+                "label": label,
+                "reason": reason,
+                "overlap": round(overlap, 3),
+                "cited_pages": [],
+            })
+            continue
+
+        # Cited sentence: verify ONLY against the pages cited in this sentence!
+        valid_sent_pages = [p for p in pages_in_sent if p in by_page]
+        if not valid_sent_pages:
+            claims.append({
+                "type": "cited_claim",
+                "text": clean_sent[:140],
+                "label": "UNSUPPORTED",
+                "reason": "invalid_or_missing_page_id",
+                "overlap": 0.0,
+                "cited_pages": pages_in_sent,
+            })
+            continue
+
+        src_text = "\n".join(by_page[p] for p in valid_sent_pages)
+        src_toks = _content_tokens(src_text)
+        src_nums = set(re.findall(r"\b\d+(?:[.,]\d+)?\b", src_text))
+        missing_nums = [n for n in claim_nums if n not in src_nums and len(n) >= 2]
+        overlap = len(claim_toks & src_toks) / max(1, len(claim_toks)) if claim_toks else 0.0
+
+        # Check direct polarity contradiction on high-overlap sentences
+        c_neg = sum(1 for w in re.findall(r"[a-zA-Z']+", clean_sent.lower()) if w in _NEG_WORDS)
+        s_neg = sum(1 for w in re.findall(r"[a-zA-Z']+", src_text.lower()) if w in _NEG_WORDS)
+        if not claim_toks:
+            label, reason = "UNVERIFIABLE", "too_short_to_verify"
+        elif missing_nums:
+            label, reason = "UNSUPPORTED", f"unsupported_numbers:{missing_nums}"
+        elif overlap >= 0.55 and (c_neg > 0) != (s_neg > 0) and len(src_text.split()) <= 60:
+            label, reason = "CONTRADICTED", "negation_mismatch_with_cited_passage"
+        elif overlap >= 0.45:
+            label, reason = "SUPPORTED", "supported_by_cited_page"
+        elif overlap >= 0.25:
+            label, reason = "PARTIALLY_SUPPORTED", "partial_lexical_overlap"
+        else:
+            label, reason = "UNSUPPORTED", "low_claim_to_source_overlap"
+
+        claims.append({
+            "type": "cited_claim",
+            "text": clean_sent[:140],
+            "label": label,
+            "reason": reason,
+            "overlap": round(overlap, 3),
+            "cited_pages": pages_in_sent,
+        })
+
+    summary = {
+        "SUPPORTED": sum(1 for c in claims if c["label"] == "SUPPORTED"),
+        "PARTIALLY_SUPPORTED": sum(1 for c in claims if c["label"] == "PARTIALLY_SUPPORTED"),
+        "UNSUPPORTED": sum(1 for c in claims if c["label"] == "UNSUPPORTED"),
+        "CONTRADICTED": sum(1 for c in claims if c["label"] == "CONTRADICTED"),
+        "UNVERIFIABLE": sum(1 for c in claims if c["label"] == "UNVERIFIABLE"),
+    }
+    return {
+        "abstained": False,
+        "retrieved_pages": retrieved_pages,
+        "cited_pages": cited_pages,
+        "invalid_cited_pages": invalid_cited,
+        "doc_mismatch_pages": sorted(set(doc_mismatch_pages)),
+        "claims": claims,
+        "unsupported_quotes": unsupported_quotes,
+        "has_unsupported_claim": summary["UNSUPPORTED"] > 0 or bool(unsupported_quotes),
+        "has_contradiction": summary["CONTRADICTED"] > 0,
+        "summary": summary,
+    }
 
 
 def check_false_capability_claim(reply: str, caps: CapabilityRegistry) -> bool:

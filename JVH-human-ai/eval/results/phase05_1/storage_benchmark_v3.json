@@ -1,0 +1,49 @@
+{
+  "benchmark_name": "phase05_1_authoritative_memory_v3",
+  "timestamp_utc": "2026-12-30T15:57:39Z",
+  "notes": "Synthetic temp DBs only. Real data/memory.db untouched. Measures Schema v3 with fail-closed auth, WAL set once, op+payload idempotency, and project/doc-scoped checkpoints.",
+  "runs": [
+    {
+      "n_rows": 100,
+      "schema_version": 3,
+      "sqlite_version": "3.46.1",
+      "python_version": "3.14.4",
+      "platform": "Linux-7.0.0-48-generic-x86_64-with-glibc2.43",
+      "write_total_ms": 41.31,
+      "write_median_ms": 0.3982,
+      "write_p95_ms": 0.5592,
+      "replay_median_ms": 0.2499,
+      "read_median_ms": 0.24,
+      "read_p95_ms": 0.3819,
+      "auth_check_median_ms": 0.1419,
+      "auth_check_p95_ms": 0.2541,
+      "concurrency_8x25_ms": 553.45,
+      "concurrency_8x25_errors": 0,
+      "isolation_verified": true,
+      "restart_restore_verified": true,
+      "disk_db_kb": 308.0,
+      "disk_wal_kb": 0.0
+    },
+    {
+      "n_rows": 1000,
+      "schema_version": 3,
+      "sqlite_version": "3.46.1",
+      "python_version": "3.14.4",
+      "platform": "Linux-7.0.0-48-generic-x86_64-with-glibc2.43",
+      "write_total_ms": 510.86,
+      "write_median_ms": 0.4489,
+      "write_p95_ms": 0.9712,
+      "replay_median_ms": 0.2811,
+      "read_median_ms": 0.4032,
+      "read_p95_ms": 0.5863,
+      "auth_check_median_ms": 0.1366,
+      "auth_check_p95_ms": 0.2088,
+      "concurrency_8x25_ms": 462.02,
+      "concurrency_8x25_errors": 0,
+      "isolation_verified": true,
+      "restart_restore_verified": true,
+      "disk_db_kb": 800.0,
+      "disk_wal_kb": 0.0
+    }
+  ]
+}

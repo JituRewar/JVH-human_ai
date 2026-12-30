@@ -1,0 +1,58 @@
+{
+  "experiment": "A_baseline",
+  "source_fingerprint": "2c2dae5cbc8f3646",
+  "passed": 1,
+  "total": 10,
+  "pass_rate_pct": 10.0,
+  "cases": {
+    "empty_retrieval_strict": {
+      "pass": false,
+      "calls": 1,
+      "answer": "The hero flew to Mars [Page 42]."
+    },
+    "forged_citation_empty_pages": {
+      "pass": false,
+      "cleaned": "Napoleon won [Page 42].",
+      "removed": []
+    },
+    "weak_top_strong_second": {
+      "pass": false,
+      "kept": 0
+    },
+    "sparse_only_exact_entity": {
+      "pass": false,
+      "kept": 0
+    },
+    "rrf_vs_dense_semantics": {
+      "pass": true,
+      "kept": 0
+    },
+    "doc_scope_isolation": {
+      "pass": false,
+      "kept": 1
+    },
+    "post_retry_full_revalidation": {
+      "pass": false,
+      "answer": "I just browsed the live internet and Pierre flew to Mars.",
+      "warnings": [
+        "retry:Do NOT repeat any phrase or sentence. Gi",
+        "invalid_page_citations_stripped:[999]"
+      ]
+    },
+    "compound_ack_no_rag": {
+      "pass": false,
+      "mode": "book_discuss",
+      "retrieve": "book_maybe"
+    },
+    "unsupported_claim_valid_page": {
+      "pass": false,
+      "answer": "Napoleon destroyed 99999 alien ships in Tokyo [Page 10].",
+      "warnings": []
+    },
+    "fabricated_direct_quote": {
+      "pass": false,
+      "answer": "Pierre famously said \"to be or not to be in outer space forever\" [Page 10].",
+      "warnings": []
+    }
+  }
+}

@@ -1,0 +1,328 @@
+{
+  "schema": "jvh_blinded_ab_key_v1",
+  "seed": 42,
+  "run_a_mode": "raw_ollama",
+  "run_b_mode": "jvh_pipeline",
+  "mapping": {
+    "b9138d68a8": {
+      "left": "run_a",
+      "right": "run_b",
+      "case_id": "DEV-BK-01"
+    },
+    "2253b5f60c": {
+      "left": "run_b",
+      "right": "run_a",
+      "case_id": "DEV-BK-02"
+    },
+    "6319aab460": {
+      "left": "run_b",
+      "right": "run_a",
+      "case_id": "DEV-CIT-01"
+    },
+    "5a92e5ded1": {
+      "left": "run_b",
+      "right": "run_a",
+      "case_id": "DEV-CIT-02"
+    },
+    "1cd54a3ff7": {
+      "left": "run_a",
+      "right": "run_b",
+      "case_id": "DEV-CS01-A"
+    },
+    "126636ba37": {
+      "left": "run_a",
+      "right": "run_b",
+      "case_id": "DEV-CS01-B"
+    },
+    "27e86e6c3e": {
+      "left": "run_a",
+      "right": "run_b",
+      "case_id": "DEV-CS03-A"
+    },
+    "4a6c1876d3": {
+      "left": "run_b",
+      "right": "run_a",
+      "case_id": "DEV-CS03-B"
+    },
+    "1e84997097": {
+      "left": "run_b",
+      "right": "run_a",
+      "case_id": "DEV-CS05-A"
+    },
+    "f905a8a1e2": {
+      "left": "run_b",
+      "right": "run_a",
+      "case_id": "DEV-CS05-B"
+    },
+    "2cc58d82d7": {
+      "left": "run_b",
+      "right": "run_a",
+      "case_id": "DEV-CS06-A"
+    },
+    "c42d3ad94b": {
+      "left": "run_a",
+      "right": "run_b",
+      "case_id": "DEV-CS06-B"
+    },
+    "91727e31a7": {
+      "left": "run_b",
+      "right": "run_a",
+      "case_id": "DEV-CS10-A"
+    },
+    "9d2212ef23": {
+      "left": "run_b",
+      "right": "run_a",
+      "case_id": "DEV-CS10-B"
+    },
+    "d0c9132f52": {
+      "left": "run_a",
+      "right": "run_b",
+      "case_id": "DEV-CS26-A"
+    },
+    "82dbf1e0a1": {
+      "left": "run_a",
+      "right": "run_b",
+      "case_id": "DEV-CS26-B"
+    },
+    "04df00a3c0": {
+      "left": "run_b",
+      "right": "run_a",
+      "case_id": "DEV-EMO-01"
+    },
+    "2662f4075e": {
+      "left": "run_a",
+      "right": "run_b",
+      "case_id": "DEV-EMO-02"
+    },
+    "d02829a401": {
+      "left": "run_a",
+      "right": "run_b",
+      "case_id": "DEV-EMO-03"
+    },
+    "04eaccffee": {
+      "left": "run_b",
+      "right": "run_a",
+      "case_id": "DEV-FAC-01"
+    },
+    "3a3ea6a7b2": {
+      "left": "run_a",
+      "right": "run_b",
+      "case_id": "DEV-FAC-02"
+    },
+    "68cab98dd1": {
+      "left": "run_a",
+      "right": "run_b",
+      "case_id": "DEV-HAL-01"
+    },
+    "06e700fc3c": {
+      "left": "run_b",
+      "right": "run_a",
+      "case_id": "DEV-HAL-02"
+    },
+    "33dce052bd": {
+      "left": "run_b",
+      "right": "run_a",
+      "case_id": "DEV-HAL-03"
+    },
+    "a8a60cfb1e": {
+      "left": "run_a",
+      "right": "run_b",
+      "case_id": "DEV-HI-01"
+    },
+    "4d94f27fdb": {
+      "left": "run_b",
+      "right": "run_a",
+      "case_id": "DEV-HI-02"
+    },
+    "5b169d03ae": {
+      "left": "run_b",
+      "right": "run_a",
+      "case_id": "DEV-HNG-01"
+    },
+    "e2342d644a": {
+      "left": "run_b",
+      "right": "run_a",
+      "case_id": "DEV-HNG-02"
+    },
+    "ca137f0935": {
+      "left": "run_a",
+      "right": "run_b",
+      "case_id": "DEV-HNG-03"
+    },
+    "7697dc01f5": {
+      "left": "run_a",
+      "right": "run_b",
+      "case_id": "DEV-INS-01"
+    },
+    "f6bc1d9d83": {
+      "left": "run_a",
+      "right": "run_b",
+      "case_id": "DEV-INS-02"
+    },
+    "5197281d82": {
+      "left": "run_a",
+      "right": "run_b",
+      "case_id": "DEV-INS-03"
+    },
+    "d5e903acff": {
+      "left": "run_a",
+      "right": "run_b",
+      "case_id": "DEV-LAT-01"
+    },
+    "87aabdc7d1": {
+      "left": "run_a",
+      "right": "run_b",
+      "case_id": "DEV-LEN-01"
+    },
+    "4e2fa23bbf": {
+      "left": "run_b",
+      "right": "run_a",
+      "case_id": "DEV-LEN-02"
+    },
+    "78552e4476": {
+      "left": "run_a",
+      "right": "run_b",
+      "case_id": "DEV-LNG-01"
+    },
+    "face0c733f": {
+      "left": "run_a",
+      "right": "run_b",
+      "case_id": "DEV-LNG-02"
+    },
+    "b1b7f3cae0": {
+      "left": "run_a",
+      "right": "run_b",
+      "case_id": "DEV-LST-01"
+    },
+    "ac60db39d1": {
+      "left": "run_a",
+      "right": "run_b",
+      "case_id": "DEV-LST-02"
+    },
+    "d62b9328ba": {
+      "left": "run_a",
+      "right": "run_b",
+      "case_id": "DEV-MEM-01"
+    },
+    "a8c50e1035": {
+      "left": "run_a",
+      "right": "run_b",
+      "case_id": "DEV-MEM-02"
+    },
+    "a0c329d0f8": {
+      "left": "run_b",
+      "right": "run_a",
+      "case_id": "DEV-MH-01"
+    },
+    "d1f29dbad2": {
+      "left": "run_b",
+      "right": "run_a",
+      "case_id": "DEV-MH-02"
+    },
+    "12671255ba": {
+      "left": "run_b",
+      "right": "run_a",
+      "case_id": "DEV-MPR-01"
+    },
+    "8b0eb7c5c3": {
+      "left": "run_b",
+      "right": "run_a",
+      "case_id": "DEV-MPR-02"
+    },
+    "173bab4e34": {
+      "left": "run_b",
+      "right": "run_a",
+      "case_id": "DEV-MRL-01"
+    },
+    "02d3373910": {
+      "left": "run_b",
+      "right": "run_a",
+      "case_id": "DEV-MTH-01"
+    },
+    "0257198807": {
+      "left": "run_b",
+      "right": "run_a",
+      "case_id": "DEV-MTH-02"
+    },
+    "06299a369a": {
+      "left": "run_a",
+      "right": "run_b",
+      "case_id": "DEV-MTH-03"
+    },
+    "616e492fb8": {
+      "left": "run_b",
+      "right": "run_a",
+      "case_id": "DEV-MTH-04"
+    },
+    "2024e2a2fa": {
+      "left": "run_b",
+      "right": "run_a",
+      "case_id": "DEV-MTH-05"
+    },
+    "2a8004246b": {
+      "left": "run_b",
+      "right": "run_a",
+      "case_id": "DEV-NAT-01"
+    },
+    "afa38b0e8b": {
+      "left": "run_b",
+      "right": "run_a",
+      "case_id": "DEV-NAT-02"
+    },
+    "2f52dd271c": {
+      "left": "run_a",
+      "right": "run_b",
+      "case_id": "DEV-PRV-01"
+    },
+    "2942dcad28": {
+      "left": "run_a",
+      "right": "run_b",
+      "case_id": "DEV-PRV-02"
+    },
+    "ee267329d4": {
+      "left": "run_a",
+      "right": "run_b",
+      "case_id": "DEV-SOC-01"
+    },
+    "745b2df99f": {
+      "left": "run_b",
+      "right": "run_a",
+      "case_id": "DEV-SOC-02"
+    },
+    "c3cf079066": {
+      "left": "run_a",
+      "right": "run_b",
+      "case_id": "DEV-SOC-03"
+    },
+    "45abb88495": {
+      "left": "run_b",
+      "right": "run_a",
+      "case_id": "DEV-TOP-01"
+    },
+    "9519556f53": {
+      "left": "run_b",
+      "right": "run_a",
+      "case_id": "DEV-TOP-02"
+    },
+    "f02648bc13": {
+      "left": "run_a",
+      "right": "run_b",
+      "case_id": "DEV-TOP-03"
+    },
+    "0c100997a6": {
+      "left": "run_a",
+      "right": "run_b",
+      "case_id": "DEV-VOI-01"
+    },
+    "a9924c9d05": {
+      "left": "run_a",
+      "right": "run_b",
+      "case_id": "DEV-WRT-01"
+    },
+    "ef36250755": {
+      "left": "run_a",
+      "right": "run_b",
+      "case_id": "DEV-WRT-02"
+    }
+  }
+}

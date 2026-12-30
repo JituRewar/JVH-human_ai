@@ -9,10 +9,9 @@ import uuid
 import streamlit as st
 
 from continuation import ContinuationState
-from conversation_style import route_message
-from memory import SessionMemory
-from multilingual import detect_language
-from rag import answer_book_metadata, ask_book, chat_general, compute_hash, process_and_index_pdf
+from jvh.contracts import ConversationRequest
+from jvh.memory import MemoryConsentError, MemoryScope
+from rag import _get_pipeline, compute_hash, handle_request, process_and_index_pdf
 
 st.set_page_config(
     page_title="JVH Human AI",
@@ -66,8 +65,12 @@ if "cont_state" not in st.session_state:
     st.session_state["cont_state"] = ContinuationState()
 if "session_user_id" not in st.session_state:
     st.session_state["session_user_id"] = f"ui_{uuid.uuid4().hex[:12]}"
-if "memory" not in st.session_state:
-    st.session_state["memory"] = SessionMemory(user_id=st.session_state["session_user_id"])
+if "session_profile_id" not in st.session_state:
+    st.session_state["session_profile_id"] = f"uiprof_{uuid.uuid4().hex[:12]}"
+if "conversation_id" not in st.session_state:
+    st.session_state["conversation_id"] = f"conv_{uuid.uuid4().hex[:12]}"
+if "memory_consent" not in st.session_state:
+    st.session_state["memory_consent"] = False
 
 with st.sidebar:
     st.subheader("Chat Controls")
@@ -110,7 +113,6 @@ with st.sidebar:
                 st.session_state["chat_mode"] = "PDF Chat"
                 st.session_state["messages"] = []
                 st.session_state["cont_state"].reset(active_doc_id=info["book_hash"])
-                st.session_state["memory"].set_active_book(info["book_hash"])
                 bar.empty()
                 status.empty()
                 st.success(
@@ -143,30 +145,54 @@ with st.sidebar:
             st.session_state["active_book_info"] = None
             st.session_state["chat_mode"] = "Normal Chat"
             st.session_state["cont_state"].reset(active_doc_id=None)
-            st.session_state["memory"].set_active_book(None)
             st.session_state["uploader_key"] += 1
             st.rerun()
 
     st.divider()
     with st.expander("Memory (Opt-in)", expanded=False):
-        mem: SessionMemory = st.session_state["memory"]
+        mem_store = _get_pipeline().memory
+        ui_scope = MemoryScope(
+            user_id=st.session_state["session_user_id"],
+            profile_id=st.session_state["session_profile_id"],
+            conversation_id=st.session_state["conversation_id"],
+        )
+        cur_consent = mem_store.get_consent(ui_scope)
         persist = st.checkbox(
             "Save preferences on this device",
-            value=mem.persistent_enabled,
-            help="Off by default (session-only). When on, confirmed preferences stay local in data/memory/.",
+            value=cur_consent.allow_facts,
+            help="Off by default (session-only). When on, confirmed preferences stay local in the authoritative SQLite store.",
         )
-        mem.persistent_enabled = persist
-        if mem.preferences:
-            for k, v in sorted(mem.preferences.items()):
+        if persist != cur_consent.allow_facts:
+            mem_store.set_consent(
+                ui_scope,
+                allow_facts=persist,
+                allow_checkpoints=persist,
+            )
+        st.session_state["memory_consent"] = persist
+        saved_mems = {}
+        if persist:
+            try:
+                saved_mems = mem_store.get_memories(
+                    ui_scope.user_id,
+                    ui_scope.profile_id,
+                    require_consent=True,
+                    request_permission=True,
+                )
+            except MemoryConsentError:
+                saved_mems = {}
+        if saved_mems:
+            for k, v in sorted(saved_mems.items()):
                 col_a, col_b = st.columns([3, 1])
                 col_a.caption(f"**{k}:** {v}")
                 if col_b.button("✕", key=f"forget_{k}"):
-                    mem.forget(k)
+                    mem_store.forget(ui_scope.user_id, ui_scope.profile_id, k)
                     st.rerun()
         else:
-            st.caption("No confirmed facts saved yet.")
+            st.caption("No confirmed facts saved yet." if persist else "Session-only mode (persistent memory disabled).")
         if st.button("Forget all memory", use_container_width=True):
-            mem.forget_all()
+            mem_store.forget_all(ui_scope.user_id, ui_scope.profile_id)
+            mem_store.set_consent(ui_scope, allow_facts=False, allow_checkpoints=False, allow_messages=False)
+            st.session_state["memory_consent"] = False
             st.session_state["messages"] = []
             st.session_state["cont_state"].reset(active_doc_id=st.session_state.get("active_book_hash"))
             st.rerun()
@@ -175,7 +201,6 @@ with st.sidebar:
     if st.button("Clear chat", use_container_width=True):
         st.session_state["messages"] = []
         st.session_state["cont_state"].reset(active_doc_id=st.session_state["active_book_hash"])
-        st.session_state["memory"].clear_session()
         st.rerun()
 
 # Header & active mode pill
@@ -257,8 +282,9 @@ if submission:
                     st.session_state["active_book_hash"] = info["book_hash"]
                     st.session_state["active_book_info"] = info
                     st.session_state["chat_mode"] = "PDF Chat"
+                    st.session_state["messages"] = []
+                    st.session_state["conversation_id"] = f"conv_{uuid.uuid4().hex[:12]}"
                     st.session_state["cont_state"].reset(active_doc_id=info["book_hash"])
-                    st.session_state["memory"].set_active_book(info["book_hash"])
                     use_pdf = True
                     bar.empty()
                     status_box.update(
@@ -299,69 +325,47 @@ if submission:
             has_active_pdf = bool(use_pdf and st.session_state["active_book_hash"])
             strict_flag = st.session_state["book_style"] == "Strict Q&A"
             book_name = (st.session_state.get("active_book_info") or {}).get("filename")
-            cont_is_doc = st.session_state["cont_state"].active_doc_id == st.session_state["active_book_hash"] and has_active_pdf
-            decision = route_message(
-                user_prompt,
-                has_pdf=has_active_pdf,
-                strict=strict_flag,
-                history=history_slice,
-                continuation_active=cont_is_doc,
+            coach_flag = bool(is_writing_coach)
+            interaction_mode = (
+                "writing_coach" if coach_flag else ("pdf" if has_active_pdf else "chat")
             )
-            route_name = decision["route"]
-            intent_name = decision["intent"]
-            use_retrieval = bool(decision["use_retrieval"])
-            coach_flag = bool(is_writing_coach or decision["writing_coach"])
-            lang_name = detect_language(user_prompt)
-
-            if os.environ.get("JVH_DEBUG") == "1":
-                print(
-                    f"[JVH] Intent: {intent_name} | NormApplied: {decision.get('norm_applied', False)}\n"
-                    f"[JVH] Active PDF: {'yes' if has_active_pdf else 'no'}\n"
-                    f"[JVH] Knowledge retrieval: {'executed' if use_retrieval else 'skipped'}\n"
-                    f"[JVH] Route: {route_name}\n"
-                    f"[JVH] Language: {lang_name}",
-                    file=sys.stderr,
-                    flush=True,
-                )
+            # Isolate ordinary chat from prior PDF answer turns so citations never leak
+            request_history = (
+                history_slice
+                if has_active_pdf
+                else [
+                    m for m in history_slice
+                    if not (m.get("role") == "assistant" and m.get("sources"))
+                ]
+            )
+            req = ConversationRequest(
+                message=user_prompt,
+                user_id=st.session_state["session_user_id"],
+                profile_id=st.session_state["session_profile_id"],
+                conversation_id=st.session_state["conversation_id"],
+                history=request_history,
+                book_hash=st.session_state["active_book_hash"] if has_active_pdf else None,
+                book_name=book_name if has_active_pdf else None,
+                strict_book=strict_flag if has_active_pdf else False,
+                memory_consent=bool(st.session_state["memory_consent"]),
+                interaction_mode=interaction_mode,
+                writing_coach=coach_flag,
+            )
 
             try:
-                if route_name == "document_metadata" and has_active_pdf:
-                    meta_ans = answer_book_metadata(st.session_state["active_book_hash"], user_prompt)
-                    res = {
-                        "answer": meta_ans,
-                        "sources": [],
-                        "pages": [],
-                        "retrieved_pages": [],
-                        "cited_pages": [],
-                        "truncated": False,
-                        "retrieval_used": False,
-                        "mode": "document_metadata",
-                    }
-                elif has_active_pdf:
-                    with st.spinner("Thinking..."):
-                        res = ask_book(
-                            st.session_state["active_book_hash"],
-                            user_prompt,
-                            history=history_slice,
-                            strict=strict_flag,
-                            book_name=book_name,
-                            state=st.session_state["cont_state"],
-                            memory=st.session_state["memory"],
-                        )
-                else:
-                    # Isolate ordinary chat from prior PDF answer turns so citations never leak!
-                    clean_chat_history = [
-                        m for m in history_slice
-                        if not (m.get("role") == "assistant" and m.get("sources"))
-                    ]
-                    with st.spinner("Thinking..."):
-                        res = chat_general(
-                            user_prompt,
-                            history=clean_chat_history,
-                            state=st.session_state["cont_state"],
-                            memory=st.session_state["memory"],
-                            writing_coach=coach_flag,
-                        )
+                with st.spinner("Thinking..."):
+                    res = handle_request(req)
+
+                if os.environ.get("JVH_DEBUG") == "1":
+                    rt = res.get("routing") or {}
+                    print(
+                        f"[JVH] Route: {rt.get('primary_mode', res.get('mode', ''))} | "
+                        f"Retrieval: {'yes' if res.get('retrieval_used') else 'no'} | "
+                        f"Lang: {rt.get('language', 'n/a')} | "
+                        f"Active PDF: {'yes' if has_active_pdf else 'no'}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
 
                 st.markdown(res["answer"])
                 if res.get("truncated"):

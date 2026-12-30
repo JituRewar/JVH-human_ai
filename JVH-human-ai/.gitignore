@@ -1,6 +1,21 @@
+# Environments & caches
 .venv/
 __pycache__/
+*.py[cod]
+.pytest_cache/
 .env
+.env.local
+
+# Private runtime data, databases, indexes, books & transcripts
+data/
 conversations/
 evaluations/
 observations/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.faiss
+*.pdf
+datasets/private/

@@ -1,0 +1,194 @@
+{
+  "phase": "00",
+  "generated_at": "2026-12-30T15:39:02+05:30",
+  "git": {
+    "head": "b1827b7019dfc942bb55aeecec0b16d2abc05d1c",
+    "short_head": "b1827b7",
+    "branch": "main",
+    "untracked_files": [
+      "JVH_Phase_Wise_Implementation_Prompts.md"
+    ],
+    "modified_tracked_files": [],
+    "source_code_modified_in_phase_00": false
+  },
+  "host": {
+    "cpu": "13th Gen Intel(R) Core(TM) i7-1360P",
+    "cores_threads": "12 cores / 16 threads",
+    "ram_total": "14Gi",
+    "ram_available_at_audit": "8.7Gi",
+    "swap_total": "4.0Gi",
+    "swap_used_at_audit": "0B",
+    "note": "Differs from vijay_day4_improvemtn.md host (i7-12700, 15Gi RAM, 2.0Gi swap). Live verification supersedes historical report."
+  },
+  "python": {
+    "version": "3.14.4",
+    "venv_path": ".venv",
+    "requirements_txt_complete": false,
+    "missing_from_requirements_txt": [
+      "streamlit",
+      "faiss-cpu",
+      "pymupdf",
+      "sentence-transformers",
+      "numpy"
+    ],
+    "pytest_installed": false
+  },
+  "ollama": {
+    "version": "0.40.26",
+    "installed_models": [
+      {
+        "tag": "qwen3:1.7b",
+        "digest": "8f68893c685c",
+        "size": "1.4 GB",
+        "architecture": "qwen3",
+        "params": "2.0B",
+        "quantization": "Q4_K_M",
+        "context_length": 40960,
+        "thinking_default": true,
+        "thinking_levels": [
+          "false",
+          "true"
+        ],
+        "template_source": "go_template",
+        "stops": [
+          "<|im_start|>",
+          "<|im_end|>"
+        ],
+        "license": "Apache-2.0"
+      }
+    ],
+    "loaded_models_at_audit": [],
+    "historical_models_not_present_on_this_host": [
+      "qwen3:14b",
+      "qwen3.6:35b",
+      "jvh-35b-2bit:latest",
+      "hf.co/unsloth/Qwen3.6-35B-A3B-GGUF:UD-IQ2_XXS",
+      "llama3:latest"
+    ]
+  },
+  "app_config": {
+    "config_file": "jvh/config.py",
+    "MODEL_NAME_default": "qwen3:1.7b",
+    "MODEL_NAME_env": "JVH_MODEL",
+    "OLLAMA_HOST_default": "http://localhost:11434",
+    "NUM_CTX": 4096,
+    "CONTEXT_TOKEN_BUDGET": 2800,
+    "RAG_TOP_K": 5,
+    "RAG_MIN_SCORE": 0.28,
+    "RAG_STRONG_SCORE": 0.42,
+    "REPEAT_PENALTY": 1.15,
+    "REPEAT_LAST_N": 64,
+    "MAX_VALIDATOR_RETRIES": 1,
+    "think_flag_in_pipeline": false,
+    "stream_flag_in_pipeline": false
+  },
+  "data_and_indexes": {
+    "memory_db": {
+      "path": "data/memory.db",
+      "table": "memories",
+      "rows": 0
+    },
+    "books": [
+      {
+        "book_hash": "b5014f14d5fd51aa",
+        "filename": "Attitude-is-everything.pdf",
+        "pages": 125,
+        "chunks": 679,
+        "embedding_model": "paraphrase-multilingual-MiniLM-L12-v2",
+        "chunk_keys": [
+          "page",
+          "text"
+        ],
+        "doc_id_present": false
+      },
+      {
+        "book_hash": "bc40e3faf76cdae9",
+        "filename": "war-and-peace_book.pdf",
+        "pages": 2299,
+        "chunks": 12354,
+        "embedding_model": "paraphrase-multilingual-MiniLM-L12-v2",
+        "chunk_keys": [
+          "page",
+          "text"
+        ],
+        "doc_id_present": false
+      }
+    ]
+  },
+  "tests_and_static": {
+    "ast_parse": {
+      "ok": 31,
+      "fail": 0,
+      "total": 31
+    },
+    "compileall": "PASS",
+    "unit_tests": {
+      "test_profile_memory.py": {
+        "passed": 13,
+        "total": 13,
+        "elapsed_s": 0.003,
+        "scope": "legacy memory.py + policy.py (orphaned)"
+      },
+      "tests/test_jvh_pipeline.py": {
+        "passed": 18,
+        "total": 18,
+        "elapsed_s": 0.019,
+        "scope": "active jvh/* mocked/unit"
+      }
+    },
+    "ci_workflow_present": false,
+    "readme_bytes": 0
+  },
+  "eval_and_dataset_artifacts": {
+    "locked_heldout_manifest": "datasets/test/locked_heldout_manifest.json",
+    "missing_locked_files": [
+      {
+        "file": "evaluations/datasets/chat_heldout_test.jsonl",
+        "expected_rows": 50,
+        "expected_sha256_16": "203e622528862647",
+        "status": "BLOCKED_MISSING"
+      },
+      {
+        "file": "evaluations/datasets/rag_heldout_test.jsonl",
+        "expected_rows": 50,
+        "expected_sha256_16": "30b297b9b971bc1d",
+        "status": "BLOCKED_MISSING"
+      }
+    ],
+    "dataset_validation_summary": {
+      "total_records": 82,
+      "human_approved_train": 0,
+      "training_ready": false,
+      "reported_heldout_leakage": "UNVERIFIED_FAIL_OPEN (files missing on disk)"
+    },
+    "eval_json_model_provenance": false,
+    "eval_baseline_mode_valid": false,
+    "eval_baseline_mode_note": "eval/eval_suite.py --mode baseline calls rag.ask_book/chat_general, which now delegate to ConversationalPipeline."
+  },
+  "key_file_hashes_sha256_16": {
+    "app.py": "c844190369e6d6f1",
+    "main.py": "465c5bfcdfe9a55e",
+    "rag.py": "48bb0981c60a135e",
+    "retrieval.py": "fbdbd9d997e0f269",
+    "memory.py": "8e010c028774b258",
+    "policy.py": "edf0238130f8e53b",
+    "continuation.py": "c0c6b6cf60bea738",
+    "conversation_style.py": "1bfaac057e35c93f",
+    "multilingual.py": "673603f9a36addec",
+    "book_intelligence.py": "29788364866fe154",
+    "jvh/config.py": "9374fbc5ba2cd473",
+    "jvh/pipeline.py": "e551c024ad99b118",
+    "jvh/router.py": "57909ff3c481fd0b",
+    "jvh/prompts.py": "b5bda15c7e7fa278",
+    "jvh/memory.py": "58bb3c9ea079477e",
+    "jvh/language.py": "2aa7db201a1c3cc0",
+    "jvh/tools.py": "bce8fd11d1fdf156",
+    "jvh/validators.py": "e6a2f134228493cb",
+    "jvh/capabilities.py": "fa6192eac8e7002d",
+    "eval/eval_suite.py": "442baf6cf68ade48",
+    "datasets/documentation/validate_dataset.py": "3cc6368cbd528a1f",
+    "vijay_day4_improvemtn.md": "8278a8138d13e9ff",
+    "day4_improvement.md": "145cf14510ae8cc0",
+    "JVH_PHASE_01_14B_MIGRATION_AUDIT.md": "704ab614306aae36"
+  }
+}

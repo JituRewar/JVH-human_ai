@@ -10,7 +10,14 @@
   "pii_hits": [],
   "train_val_input_leakage": 0,
   "train_val_group_leakage": 0,
-  "heldout_test_leakage_count": 0,
+  "missing_heldout_files": [
+    "evaluations/datasets/chat_heldout_test.jsonl",
+    "evaluations/datasets/rag_heldout_test.jsonl"
+  ],
+  "heldout_verification_status": "BLOCKED_MISSING_FILES",
+  "non_commercial_or_unverified_license_count": 82,
+  "invalid_consent_status_count": 82,
+  "heldout_test_leakage_count": null,
   "heldout_test_leakage_ids": [],
   "unreviewed_in_sft_candidates": 20,
   "unreviewed_in_pref_candidates": 20,
