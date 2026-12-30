@@ -234,52 +234,6 @@ placeholder = (
     if use_pdf
     else "Ask anything or attach a PDF (📎) to chat with it..."
 )
-user_prompt = st.chat_input(placeholder)
-
-if user_prompt:
-    st.session_state["messages"].append({"role": "user", "content": user_prompt})
-    with st.chat_message("user"):
-        st.markdown(user_prompt)
-
-    with st.chat_message("assistant"):
-        history_slice = st.session_state["messages"][:-1]
-        try:
-            if use_pdf:
-                strict_flag = st.session_state["book_style"] == "Strict Q&A"
-                book_name = (st.session_state.get("active_book_info") or {}).get("filename")
-                with st.spinner("Thinking..."):
-                    res = ask_book(
-                        st.session_state["active_book_hash"],
-                        user_prompt,
-                        history=history_slice,
-                        strict=strict_flag,
-                        book_name=book_name,
-                    )
-            else:
-                with st.spinner("Thinking..."):
-                    res = chat_general(user_prompt, history=history_slice)
-
-            st.markdown(res["answer"])
-            if res.get("truncated"):
-                st.caption("⚠️ Reply reached the token limit — ask 'continue' to see more.")
-            if res.get("sources"):
-                pages_str = ", ".join(str(p) for p in res.get("pages", []))
-                st.caption(f"Source pages: {pages_str}")
-                with st.expander("View retrieved passages"):
-                    for s in res["sources"]:
-                        st.markdown(f"**Page {s['page']}** (score: `{s['score']}`)")
-                        st.caption(s["text"])
-
-            st.session_state["messages"].append(
-                {
-                    "role": "assistant",
-                    "content": res["answer"],
-                    "sources": res.get("sources", []),
-                    "pages": res.get("pages", []),
-                    "truncated": res.get("truncated", False),
-                    "retrieval_used": res.get("retrieval_used", False),
-                    "mode": res.get("mode", ""),
-                }
 submission = st.chat_input(placeholder, accept_file=True, file_type=["pdf"])
 
 if submission:
@@ -344,6 +298,7 @@ if submission:
             history_slice = st.session_state["messages"][:-1]
             has_active_pdf = bool(use_pdf and st.session_state["active_book_hash"])
             strict_flag = st.session_state["book_style"] == "Strict Q&A"
+            book_name = (st.session_state.get("active_book_info") or {}).get("filename")
             cont_is_doc = st.session_state["cont_state"].active_doc_id == st.session_state["active_book_hash"] and has_active_pdf
             decision = route_message(
                 user_prompt,
@@ -371,17 +326,25 @@ if submission:
 
             try:
                 if route_name == "document_metadata" and has_active_pdf:
-                    meta_ans = answer_book_metadata(st.session_state["active_book_hash"], str(decision.get("normalized") or user_prompt))
-                    res = {"answer": meta_ans, "sources": [], "pages": [], "retrieved_pages": [], "cited_pages": [], "truncated": False}
-                elif intent_name == "ambiguous_clarification":
-                    res = {"answer": "Could you clarify what you mean?", "sources": [], "pages": [], "retrieved_pages": [], "cited_pages": [], "truncated": False}
-                elif route_name == "ask_book" and has_active_pdf:
-                    with st.spinner("Searching PDF and thinking..."):
+                    meta_ans = answer_book_metadata(st.session_state["active_book_hash"], user_prompt)
+                    res = {
+                        "answer": meta_ans,
+                        "sources": [],
+                        "pages": [],
+                        "retrieved_pages": [],
+                        "cited_pages": [],
+                        "truncated": False,
+                        "retrieval_used": False,
+                        "mode": "document_metadata",
+                    }
+                elif has_active_pdf:
+                    with st.spinner("Thinking..."):
                         res = ask_book(
                             st.session_state["active_book_hash"],
-                            str(decision.get("normalized") or user_prompt),
+                            user_prompt,
                             history=history_slice,
                             strict=strict_flag,
+                            book_name=book_name,
                             state=st.session_state["cont_state"],
                             memory=st.session_state["memory"],
                         )
@@ -393,7 +356,7 @@ if submission:
                     ]
                     with st.spinner("Thinking..."):
                         res = chat_general(
-                            str(decision.get("normalized") or user_prompt),
+                            user_prompt,
                             history=clean_chat_history,
                             state=st.session_state["cont_state"],
                             memory=st.session_state["memory"],
@@ -422,6 +385,8 @@ if submission:
                         "retrieved_pages": res.get("retrieved_pages", res.get("pages", [])),
                         "cited_pages": res.get("cited_pages", []),
                         "truncated": res.get("truncated", False),
+                        "retrieval_used": res.get("retrieval_used", False),
+                        "mode": res.get("mode", ""),
                     }
                 )
             except Exception as exc:

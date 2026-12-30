@@ -121,12 +121,40 @@ def detect_identity_theft(reply: str, user_name: str | None) -> bool:
     return any(p in low for p in (f"i'm {n}", f"i am {n}", f"my name is {n}"))
 
 
+def extract_cited_pages(reply: str) -> list[int]:
+    """Return unique page numbers explicitly cited as [Page N] in the reply."""
+    seen: list[int] = []
+    for raw in re.findall(r"\[Page\s+(\d+)\]", reply, re.I):
+        p = int(raw)
+        if p not in seen:
+            seen.append(p)
+    return seen
+
+
 def validate_citations(reply: str, valid_pages: list[int]) -> list[int]:
     if not valid_pages:
         return []
     cited = [int(p) for p in re.findall(r"\[Page\s+(\d+)\]", reply, re.I)]
     valid_set = set(valid_pages)
     return [p for p in cited if p not in valid_set]
+
+
+def strip_invalid_citations(reply: str, valid_pages: list[int]) -> tuple[str, list[int]]:
+    """Remove forged [Page N] citations that are not present in valid_pages."""
+    if not valid_pages:
+        return reply, []
+    valid_set = set(valid_pages)
+    removed: list[int] = []
+
+    def _repl(match: re.Match[str]) -> str:
+        p = int(match.group(1))
+        if p in valid_set:
+            return match.group(0)
+        removed.append(p)
+        return ""
+
+    cleaned = re.sub(r"\s*\[Page\s+(\d+)\]", _repl, reply, flags=re.I)
+    return cleaned.strip(), sorted(set(removed))
 
 
 def check_false_capability_claim(reply: str, caps: CapabilityRegistry) -> bool:

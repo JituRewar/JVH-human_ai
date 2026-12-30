@@ -44,10 +44,11 @@ from .validators import (
     detect_repetition_loop,
     detect_script_mismatch,
     detect_user_echo,
+    extract_cited_pages,
     normalize_prose_whitespace,
     strip_fake_wordcount,
+    strip_invalid_citations,
     strip_upbeat_emojis,
-    validate_citations,
 )
 
 RetrieveFn = Callable[[str, str, int], list[dict[str, Any]]]
@@ -70,6 +71,13 @@ def _rewrite_query_with_history(query: str, history: list[dict[str, str]] | None
             if len(prev.split()) >= 3 and prev.lower() != low:
                 return f"{prev} — {query}"
     return query
+
+
+def _dense_score(hit: dict[str, Any]) -> float:
+    """Return cosine similarity whether hit comes from hybrid RRF (`dense_score`) or dense-only (`score`)."""
+    if "dense_score" in hit:
+        return float(hit.get("dense_score", 0.0))
+    return float(hit.get("score", 0.0))
 
 
 def _dedupe_hits(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -170,15 +178,15 @@ class ConversationalPipeline:
         if not hits:
             return [], False, dt_ms
 
-        top_score = float(hits[0].get("score", 0.0))
+        top_score = _dense_score(hits[0])
         if decision.should_retrieve == "book_maybe":
             if top_score < RAG_STRONG_SCORE:
                 return [], False, dt_ms
-            filtered = [h for h in hits if float(h.get("score", 0.0)) >= RAG_MIN_SCORE]
+            filtered = [h for h in hits if _dense_score(h) >= RAG_MIN_SCORE]
             return filtered, bool(filtered), dt_ms
 
-        # book_explicit / book_followup: still discard pure noise below RAG_MIN_SCORE
-        filtered = [h for h in hits if float(h.get("score", 0.0)) >= RAG_MIN_SCORE]
+        # book_explicit / book_followup: filter noise using dense cosine similarity (not RRF score)
+        filtered = [h for h in hits if _dense_score(h) >= RAG_MIN_SCORE]
         if not filtered and decision.should_retrieve == "book_explicit":
             return [], True, dt_ms  # Retrieval ran, nothing relevant found
         return filtered, bool(filtered), dt_ms
@@ -217,6 +225,7 @@ class ConversationalPipeline:
         book_name: str | None = None,
         strict_book: bool = False,
         top_k: int = RAG_TOP_K,
+        writing_coach: bool = False,
     ) -> dict[str, Any]:
         t_start = time.perf_counter()
         raw = normalize_unicode(user_text)
@@ -226,6 +235,8 @@ class ConversationalPipeline:
                 "mode": "empty",
                 "sources": [],
                 "pages": [],
+                "retrieved_pages": [],
+                "cited_pages": [],
                 "retrieval_used": False,
                 "truncated": False,
                 "warnings": [],
@@ -241,6 +252,8 @@ class ConversationalPipeline:
                 "mode": mem_res["mode"],
                 "sources": [],
                 "pages": [],
+                "retrieved_pages": [],
+                "cited_pages": [],
                 "retrieval_used": False,
                 "truncated": False,
                 "warnings": [],
@@ -257,6 +270,8 @@ class ConversationalPipeline:
                 "tool": tool_res["tool"],
                 "sources": [],
                 "pages": [],
+                "retrieved_pages": [],
+                "cited_pages": [],
                 "retrieval_used": False,
                 "truncated": False,
                 "warnings": [],
@@ -278,6 +293,8 @@ class ConversationalPipeline:
                 "mode": decision.primary_mode,
                 "sources": [],
                 "pages": [],
+                "retrieved_pages": [],
+                "cited_pages": [],
                 "retrieval_used": True,
                 "truncated": False,
                 "warnings": ["no_relevant_excerpts"],
@@ -306,6 +323,12 @@ class ConversationalPipeline:
             memory_block=memory_block,
             overrides=overrides,
         )
+        if writing_coach:
+            system_prompt += (
+                "\n\n[Mode: Guided Writing Coach]\n"
+                "Help the user explore and write their own book or story. Ask at most ONE thoughtful open-ended question per reply. "
+                "Preserve their vocabulary, rhythm, and voice — avoid generic literary clichés and never invent memories or events for them."
+            )
         trimmed_history = [] if decision.is_short_social else trim_history_to_budget(history)
         user_content = build_user_content(raw, decision, retrieved_hits=hits, strict_book=strict_book)
 
@@ -337,6 +360,15 @@ class ConversationalPipeline:
             retry_reason = f"You are JVH, NOT {user_name}. Address {user_name} in second person ('you/your')."
         elif check_false_capability_claim(answer, caps):
             retry_reason = "You do NOT have live internet access. Clearly say No."
+        elif decision.primary_mode == "grammar_edit" and check_meaning_diff(raw, answer):
+            diff_issues = check_meaning_diff(raw, answer)
+            retry_reason = (
+                f"Minimal edit check failed ({', '.join(diff_issues)}). "
+                "Fix grammar ONLY while preserving exact original meaning, negation polarity, and all numbers."
+            )
+        elif check_reversion(answer, overrides):
+            ov_str = "; ".join(f"'{new}' (not '{old}')" for old, new in overrides.items())
+            retry_reason = f"Apply active user corrections strictly: use {ov_str}."
         elif decision.explicit_language == "hindi" or (decision.language == "hindi" and detect_script_mismatch(raw, answer, decision.explicit_language)):
             if detect_script_mismatch(raw, answer, decision.explicit_language):
                 retry_reason = "उत्तर केवल हिंदी (देवनागरी लिपि) में लिखें। अंग्रेजी में उत्तर न दें।"
@@ -355,11 +387,13 @@ class ConversationalPipeline:
                     answer = strip_upbeat_emojis(answer)
                 answer, _ = clean_contradictory_abstention(answer)
 
-        # Post-checks (non-blocking warning signals)
+        # Strip forged [Page N] citations that are not present in retrieved excerpts
         pages = sorted({int(h["page"]) for h in hits})
-        bad_pages = validate_citations(answer, pages)
-        if bad_pages:
-            warnings.append(f"invalid_page_citations:{bad_pages}")
+        if pages:
+            answer, bad_pages = strip_invalid_citations(answer, pages)
+            if bad_pages:
+                warnings.append(f"invalid_page_citations_stripped:{bad_pages}")
+        cited_pages = [p for p in extract_cited_pages(answer) if p in set(pages)] if pages else []
 
         if decision.primary_mode == "grammar_edit":
             warnings.extend(check_meaning_diff(raw, answer))
@@ -384,6 +418,8 @@ class ConversationalPipeline:
             "secondary_intents": decision.secondary_intents,
             "sources": hits,
             "pages": pages,
+            "retrieved_pages": pages,
+            "cited_pages": cited_pages,
             "retrieval_used": retrieval_used,
             "truncated": truncated,
             "warnings": warnings,

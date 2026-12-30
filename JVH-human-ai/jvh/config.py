@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -10,8 +11,8 @@ BOOKS_DIR = DATA_DIR / "books"
 MEMORY_DB_PATH = DATA_DIR / "memory.db"
 CONVERSATIONS_DIR = PROJECT_ROOT / "conversations"
 
-OLLAMA_HOST = "http://localhost:11434"
-MODEL_NAME = "qwen3:1.7b"
+OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "http://localhost:11434")
+MODEL_NAME = os.environ.get("JVH_MODEL", "qwen3:1.7b")
 REQUEST_TIMEOUT_S = 90.0
 
 NUM_CTX = 4096
