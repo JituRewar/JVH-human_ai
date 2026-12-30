@@ -1,0 +1,115 @@
+{
+  "model": "qwen3:1.7b",
+  "digest": "8f68893c685c",
+  "quant": "Q4_K_M",
+  "cases": [
+    {
+      "case_id": "LIVE-01_greeting_with_book",
+      "mode": "greeting",
+      "primary_intent": "SOCIAL_GREETING",
+      "response_depth": "BRIEF",
+      "retrieval_used": false,
+      "actual_ret_calls": 0,
+      "words": 7,
+      "latency_ms": 581.3,
+      "extra_calls": 0,
+      "answer_preview": "Hello! How can I assist you today?"
+    },
+    {
+      "case_id": "LIVE-02_kya_haal_with_book",
+      "mode": "greeting",
+      "primary_intent": "SOCIAL_GREETING",
+      "response_depth": "BRIEF",
+      "retrieval_used": false,
+      "actual_ret_calls": 0,
+      "words": 9,
+      "latency_ms": 778.5,
+      "extra_calls": 0,
+      "answer_preview": "Haal hai, tum kaun sa kisi se bhi? \ud83d\ude0a"
+    },
+    {
+      "case_id": "LIVE-03_lonely_with_book",
+      "mode": "emotional_listen",
+      "primary_intent": "EMOTIONAL_DISCLOSURE",
+      "response_depth": "BRIEF",
+      "retrieval_used": false,
+      "actual_ret_calls": 0,
+      "words": 30,
+      "latency_ms": 2301.6,
+      "extra_calls": 0,
+      "answer_preview": "You/your loneliness is valid, and it's okay to feel that way. Everyone has moments where they feel misunderstood, and that\u2019s completely normal. You are not alon"
+    },
+    {
+      "case_id": "LIVE-04_goal_with_book",
+      "mode": "creative_writing",
+      "primary_intent": "WRITING_REQUEST",
+      "response_depth": "NORMAL",
+      "retrieval_used": false,
+      "actual_ret_calls": 0,
+      "words": 237,
+      "latency_ms": 11777.4,
+      "extra_calls": 0,
+      "answer_preview": "Writing your first book is an exciting journey, and I'm here to help you along the way. Let's start by thinking about what makes a great story\u2014**the characters*"
+    },
+    {
+      "case_id": "LIVE-05_math_with_book",
+      "mode": "deterministic_tool",
+      "primary_intent": null,
+      "response_depth": null,
+      "retrieval_used": false,
+      "actual_ret_calls": 0,
+      "words": 1,
+      "latency_ms": 0.2,
+      "extra_calls": 0,
+      "answer_preview": "86"
+    },
+    {
+      "case_id": "LIVE-06_mixed_mood",
+      "mode": "emotional_listen",
+      "primary_intent": "EMOTIONAL_DISCLOSURE",
+      "response_depth": "BRIEF",
+      "retrieval_used": false,
+      "actual_ret_calls": 0,
+      "words": 20,
+      "latency_ms": 1672.9,
+      "extra_calls": 0,
+      "answer_preview": "Your mood is okay, you're doing great! Let's talk about the book later when you're ready. You've got this! \ud83c\udf1f"
+    },
+    {
+      "case_id": "LIVE-07_thanks_with_book",
+      "mode": "acknowledgment",
+      "primary_intent": "GRATITUDE",
+      "response_depth": "BRIEF",
+      "retrieval_used": false,
+      "actual_ret_calls": 0,
+      "words": 3,
+      "latency_ms": 450.6,
+      "extra_calls": 0,
+      "answer_preview": "You're welcome! \ud83d\ude0a"
+    },
+    {
+      "case_id": "LIVE-08_detail_tech",
+      "mode": "technical",
+      "primary_intent": "GENERAL_QUESTION",
+      "response_depth": "DETAILED",
+      "retrieval_used": false,
+      "actual_ret_calls": 0,
+      "words": 386,
+      "latency_ms": 19582.3,
+      "extra_calls": 0,
+      "answer_preview": "Transformers are a type of neural network architecture that enables deep learning models to process and generate text, images, or other data by leveraging atten"
+    },
+    {
+      "case_id": "LIVE-09_book_explicit_ctrl",
+      "mode": "book_question",
+      "primary_intent": "DOCUMENT_QUESTION",
+      "response_depth": "NORMAL",
+      "retrieval_used": false,
+      "actual_ret_calls": 1,
+      "words": 17,
+      "latency_ms": 2433.2,
+      "extra_calls": 0,
+      "answer_preview": "I could not find any relevant information regarding the book's discussion on attitude in the uploaded book."
+    }
+  ]
+}

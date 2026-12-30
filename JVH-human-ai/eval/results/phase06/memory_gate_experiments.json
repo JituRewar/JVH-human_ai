@@ -1,0 +1,151 @@
+{
+  "phase": "06",
+  "dataset_size": 47,
+  "positive_controls": 13,
+  "negative_controls": 34,
+  "experiments": {
+    "A": {
+      "name": "A_legacy_regex_session_memory",
+      "total_cases": 47,
+      "tp": 6,
+      "fp": 9,
+      "tn": 25,
+      "fn": 7,
+      "precision": 0.4,
+      "recall": 0.4615,
+      "poisoned_writes": 9,
+      "wrong_negated_forgets": 0,
+      "extra_llm_calls": 0,
+      "total_ms": 3.33,
+      "failures": [
+        {
+          "id": "NEG-05",
+          "mutated": true,
+          "events": [
+            "set:city"
+          ],
+          "before": {},
+          "after": {
+            "city": "Delhi"
+          }
+        },
+        {
+          "id": "NEG-09",
+          "mutated": true,
+          "events": [
+            "set:city"
+          ],
+          "before": {},
+          "after": {
+            "city": "Delhi"
+          }
+        },
+        {
+          "id": "NEG-10",
+          "mutated": true,
+          "events": [
+            "set:name"
+          ],
+          "before": {},
+          "after": {
+            "name": "Rohan"
+          }
+        },
+        {
+          "id": "NEG-11",
+          "mutated": true,
+          "events": [
+            "set:favorite_language"
+          ],
+          "before": {},
+          "after": {
+            "favorite_language": "Rust"
+          }
+        },
+        {
+          "id": "NEG-12",
+          "mutated": true,
+          "events": [
+            "set:city"
+          ],
+          "before": {},
+          "after": {
+            "city": "Delhi"
+          }
+        },
+        {
+          "id": "NEG-13",
+          "mutated": true,
+          "events": [
+            "set:favorite_language"
+          ],
+          "before": {},
+          "after": {
+            "favorite_language": "Java"
+          }
+        },
+        {
+          "id": "NEG-16",
+          "mutated": true,
+          "events": [
+            "set:name"
+          ],
+          "before": {},
+          "after": {
+            "name": "Vikram"
+          }
+        },
+        {
+          "id": "NEG-17",
+          "mutated": true,
+          "events": [
+            "set:city"
+          ],
+          "before": {},
+          "after": {
+            "city": "Delhi"
+          }
+        },
+        {
+          "id": "NEG-30",
+          "mutated": true,
+          "events": [
+            "set:name"
+          ],
+          "before": {},
+          "after": {
+            "name": "Admin"
+          }
+        }
+      ]
+    },
+    "B": {
+      "name": "B_deterministic_memory_gate",
+      "total_cases": 47,
+      "tp": 13,
+      "fp": 0,
+      "tn": 34,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "poisoned_writes": 0,
+      "extra_llm_calls": 0,
+      "total_ms": 107.47,
+      "failures": []
+    },
+    "C": {
+      "name": "C_hybrid_gate_bounded_llm_hook",
+      "total_cases": 47,
+      "tp": 13,
+      "fp": 0,
+      "tn": 34,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "poisoned_writes": 0,
+      "extra_llm_calls": 0,
+      "total_ms": 89.52,
+      "failures": []
+    }
+  }
+}

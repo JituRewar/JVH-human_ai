@@ -58,7 +58,7 @@ def main() -> None:
             print(f"  [Error] {err}")
     for warn in diag["warnings"]:
         print(f"  [Warning] {warn}")
-    print('Commands: /exit, /clear, /consent on|off, /history-consent on|off, /remember key=value, /memories, /forget key, /forget-all  |  Multiline: """..."""\n')
+    print('Commands: /exit, /clear, /consent on|off, /history-consent on|off, /remember key=value, /memories, /forget key, /forget-all, /delete-conversation  |  Multiline: """..."""\n')
 
     while True:
         try:
@@ -78,6 +78,7 @@ def main() -> None:
 
             if user_input == "/clear":
                 history.clear()
+                pipeline.dialogue_state_store.reset_session(cli_user_id, cli_profile_id, session_id)
                 print("Conversation cleared.\n")
                 continue
 
@@ -98,9 +99,15 @@ def main() -> None:
                         allow_messages=False,
                     )
                 print(
-                    f"Persistent memory consent: {'ON (facts & checkpoints)' if memory_consent else 'OFF (all channels disabled, session-only)'}.\n"
+                    f"Persistent memory consent: {'ON (facts & checkpoints)' if memory_consent else 'OFF (all channels disabled; existing saved data was NOT deleted — use /forget or /forget-all to remove it)'}.\n"
                 )
                 continue
+
+            if user_input.strip().lower() == "/forget-all":
+                confirm = input("Confirm deleting ALL saved memories for this profile? (yes/no): ").strip().lower()
+                if confirm not in ("yes", "y"):
+                    print("Cancelled. No memories were deleted.\n")
+                    continue
 
             if user_input in ("/history-consent on", "/history-consent off"):
                 history_consent = user_input.endswith("on")

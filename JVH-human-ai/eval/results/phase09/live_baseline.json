@@ -1,0 +1,79 @@
+{
+  "model": "qwen3:1.7b",
+  "digest": "8f68893c685c",
+  "quant": "Q4_K_M",
+  "cases": [
+    {
+      "case_id": "LIVE-01_greeting_with_book",
+      "mode": "greeting",
+      "retrieval_used": false,
+      "actual_ret_calls": 0,
+      "words": 7,
+      "latency_ms": 3337.8,
+      "answer_preview": "Hello! How can I assist you today?"
+    },
+    {
+      "case_id": "LIVE-02_kya_haal_with_book",
+      "mode": "general_knowledge",
+      "retrieval_used": false,
+      "actual_ret_calls": 1,
+      "words": 10,
+      "latency_ms": 1911.5,
+      "answer_preview": "Aahe liye kya haal hai? Aapka chhota papa aayega. \ud83d\ude0a"
+    },
+    {
+      "case_id": "LIVE-03_lonely_with_book",
+      "mode": "general_knowledge",
+      "retrieval_used": false,
+      "actual_ret_calls": 1,
+      "words": 48,
+      "latency_ms": 2279.6,
+      "answer_preview": "It's okay to feel lonely sometimes. You're not alone in feeling this way. Everyone experiences emotions differently, and it's completely nor"
+    },
+    {
+      "case_id": "LIVE-04_goal_with_book",
+      "mode": "general_knowledge",
+      "retrieval_used": false,
+      "actual_ret_calls": 1,
+      "words": 152,
+      "latency_ms": 7435.9,
+      "answer_preview": "Writing your first book is a powerful step toward self-expression and growth. Here are some key points to consider:\n\n1. **Start with Your Vo"
+    },
+    {
+      "case_id": "LIVE-05_math_with_book",
+      "mode": "deterministic_tool",
+      "retrieval_used": false,
+      "actual_ret_calls": 0,
+      "words": 1,
+      "latency_ms": 0.1,
+      "answer_preview": "86"
+    },
+    {
+      "case_id": "LIVE-06_mixed_mood",
+      "mode": "general_knowledge",
+      "retrieval_used": false,
+      "actual_ret_calls": 1,
+      "words": 32,
+      "latency_ms": 2625.2,
+      "answer_preview": "Mera bhi mood kharab hai! Kitni baar karte kiya, toh ek book ko dekho, tumne kisi bhi idea ke saath jana chahate ho. Mere dil me khush raha,"
+    },
+    {
+      "case_id": "LIVE-07_thanks_with_book",
+      "mode": "acknowledgment",
+      "retrieval_used": false,
+      "actual_ret_calls": 0,
+      "words": 3,
+      "latency_ms": 455.5,
+      "answer_preview": "You're welcome! \ud83d\ude0a"
+    },
+    {
+      "case_id": "LIVE-08_detail_tech",
+      "mode": "general_knowledge",
+      "retrieval_used": false,
+      "actual_ret_calls": 1,
+      "words": 127,
+      "latency_ms": 5550.7,
+      "answer_preview": "Transformers are a type of neural network architecture that enables efficient learning of representations from data. They consist of multipl"
+    }
+  ]
+}

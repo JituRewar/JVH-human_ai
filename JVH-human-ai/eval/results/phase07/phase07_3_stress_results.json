@@ -1,0 +1,21 @@
+{
+  "timestamp_utc": "2026-12-30T19:23:03.150088+00:00",
+  "phase": "07.3",
+  "seeds": [
+    101,
+    202,
+    303,
+    404,
+    505
+  ],
+  "total_sequences": 5,
+  "total_operations": 200,
+  "total_concurrent_deletions": 15,
+  "stale_context_detections": 50,
+  "incorrect_clean_fence_advancements": 0,
+  "forgotten_info_disclosures": 0,
+  "unexpected_valid_context_loss": 0,
+  "deadlocks_or_tx_failures": 0,
+  "total_elapsed_ms": 334.98,
+  "avg_op_ms": 1.675
+}

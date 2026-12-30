@@ -1,0 +1,35 @@
+{
+  "timestamp_utc": "2026-12-30T19:23:17.539289+00:00",
+  "phase": "07.1",
+  "experiments": {
+    "A_baseline_pre_phase07": {
+      "status": "BLOCKED_BASELINE",
+      "reason": "Frozen pre-Phase 07 code checkout is unavailable in this working tree; no metrics are fabricated. See archived observation in implementation/reports/PHASE_07_REPORT.md."
+    },
+    "B_scoped_without_recovery_or_fencing": {
+      "variant": "B_scoped_deletion_without_recovery_or_stale_fence_checks",
+      "scenarios": 10,
+      "authorized_deletions_ok": 10,
+      "missing_auth_denied": 10,
+      "metrics_plaintext_leaks": 0,
+      "deletion_latency_median_ms": 0.657,
+      "deletion_latency_max_ms": 0.806
+    },
+    "C_selected_phase07_1": {
+      "variant": "C_phase07_1_full_remediation",
+      "scenarios": 10,
+      "authorized_deletions_ok": 10,
+      "missing_auth_denied": 10,
+      "false_deleted_confirmations": 0,
+      "metrics_plaintext_leaks": 0,
+      "restart_resurrections": 0,
+      "collateral_deletions": 0,
+      "recovery_ok": 1,
+      "idempotency_conflicts_caught": 10,
+      "cross_doc_checkpoint_leaks": 0,
+      "deletion_latency_median_ms": 0.858,
+      "deletion_latency_max_ms": 1.631,
+      "normal_turn_avg_ms_fake_llm": 1.111
+    }
+  }
+}

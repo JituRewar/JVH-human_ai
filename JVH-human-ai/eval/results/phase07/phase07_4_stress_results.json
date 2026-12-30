@@ -1,0 +1,19 @@
+{
+  "seeds": [
+    101,
+    202,
+    303,
+    404,
+    505
+  ],
+  "total_sequences": 5,
+  "total_operations": 200,
+  "total_concurrent_deletions": 67,
+  "stale_context_detections": 70,
+  "incorrect_clean_fence_advancements": 0,
+  "forgotten_info_disclosures": 0,
+  "prevented_stale_dispatches": 70,
+  "deadlocks_or_tx_failures": 0,
+  "total_elapsed_ms": 442.55,
+  "avg_op_ms": 2.213
+}

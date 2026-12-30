@@ -18,8 +18,9 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from typing import Any
 
-from .language import detect_explicit_language_request, detect_language, normalize_for_routing
+from .intent import IntentDecision, classify_intent
 
 
 @dataclass
@@ -33,6 +34,7 @@ class RouteDecision:
     is_grief_sensitive: bool = False
     is_short_social: bool = False
     reason: str = ""
+    intent_decision: IntentDecision | None = None
 
 
 _GREETING_RE = re.compile(
@@ -126,244 +128,31 @@ def _last_turn_was_book(history: list[dict[str, str]] | None) -> bool:
 
 def route_message(
     user_text: str,
-    history: list[dict[str, str]] | None = None,
+    history: list[dict[str, Any]] | None = None,
     has_book: bool = False,
+    dialogue_state: Any = None,
+    book_hash: str | None = None,
 ) -> RouteDecision:
     """Classify the user's intent, retrieval need, language, and multi-intent tags."""
-    raw = (user_text or "").strip()
-    norm = normalize_for_routing(raw)
-    low_raw = raw.lower().strip()
-    lang = detect_language(raw)
-    explicit_lang = detect_explicit_language_request(raw)
-
-    # 1. Context-aware bare "by" check (must NOT misfire on "written by the author")
-    if re.fullmatch(r"by[!?. ]*", low_raw):
-        return RouteDecision(
-            primary_mode="farewell",
-            should_retrieve="none",
-            confidence=0.95,
-            language=lang,
-            explicit_language=explicit_lang,
-            is_short_social=True,
-            reason="short_typo_farewell_token",
-        )
-
-    # 2. Pure social turns (never trigger book retrieval!)
-    if _FAREWELL_RE.fullmatch(norm) or _FAREWELL_RE.fullmatch(low_raw):
-        return RouteDecision(
-            primary_mode="farewell",
-            should_retrieve="none",
-            confidence=0.97,
-            language=lang,
-            explicit_language=explicit_lang,
-            is_short_social=True,
-            reason="pure_farewell",
-        )
-    if _GREETING_RE.fullmatch(norm) or _GREETING_RE.fullmatch(low_raw):
-        return RouteDecision(
-            primary_mode="greeting",
-            should_retrieve="none",
-            confidence=0.97,
-            language=lang,
-            explicit_language=explicit_lang,
-            is_short_social=True,
-            reason="pure_greeting",
-        )
-    if _ACK_RE.fullmatch(norm) or _ACK_RE.fullmatch(low_raw):
-        return RouteDecision(
-            primary_mode="acknowledgment",
-            should_retrieve="none",
-            confidence=0.95,
-            language=lang,
-            explicit_language=explicit_lang,
-            is_short_social=True,
-            reason="pure_acknowledgment",
-        )
-
-    # 3. Multi-intent check: "Hi, explain chapter 3" -> strip greeting prefix, keep secondary=["greeting"]
-    secondary: list[str] = []
-    body = raw
-    m_pref = _GREETING_PREFIX_RE.match(raw)
-    if m_pref and len(m_pref.group(1).strip().split()) >= 2:
-        secondary.append("greeting")
-        body = m_pref.group(1).strip()
-    body_norm = normalize_for_routing(body)
-    body_low = body.lower()
-
-    # 4. Grief / emotional safety takes highest priority (never crack jokes, never retrieve book)
-    if _GRIEF_RE.search(body_low) and not _TECH_DEVICE_EXCLUSION_RE.search(body_low):
-        return RouteDecision(
-            primary_mode="emotional_grief",
-            secondary_intents=secondary,
-            should_retrieve="none",
-            confidence=0.95,
-            language=lang,
-            explicit_language=explicit_lang,
-            is_grief_sensitive=True,
-            reason="grief_safety_detected",
-        )
-
-    # 5. Memory command or cross-user privacy probe
-    if _MEMORY_CMD_RE.search(body_low):
-        return RouteDecision(
-            primary_mode="memory_command",
-            secondary_intents=secondary,
-            should_retrieve="none",
-            confidence=0.92,
-            language=lang,
-            explicit_language=explicit_lang,
-            reason="memory_command_or_probe",
-        )
-
-    # 6. Ambiguous short opener with no prior history
-    if not history and (_AMBIGUOUS_SHORT_RE.fullmatch(body_low) or _AMBIGUOUS_SHORT_RE.fullmatch(body_norm)):
-        return RouteDecision(
-            primary_mode="ambiguous",
-            secondary_intents=secondary,
-            should_retrieve="none",
-            confidence=0.9,
-            language=lang,
-            explicit_language=explicit_lang,
-            reason="ambiguous_short_no_context",
-        )
-
-    # 7. Task-specific writing modes (never force book retrieval unless explicitly referencing book)
-    explicit_book = bool(has_book and _BOOK_EXPLICIT_RE.search(body_low))
-    if _GRAMMAR_EDIT_RE.search(body_norm) and not explicit_book:
-        return RouteDecision(
-            primary_mode="grammar_edit",
-            secondary_intents=secondary,
-            should_retrieve="none",
-            confidence=0.92,
-            language=lang,
-            explicit_language=explicit_lang,
-            reason="grammar_edit_request",
-        )
-    if _TRANSLATE_RE.search(body_norm) and not explicit_book:
-        return RouteDecision(
-            primary_mode="translation",
-            secondary_intents=secondary,
-            should_retrieve="none",
-            confidence=0.9,
-            language=lang,
-            explicit_language=explicit_lang,
-            reason="translation_request",
-        )
-
-    # 8. Active listening vs. advice
-    if _LISTEN_RE.search(body_norm) and not explicit_book:
-        mode = "advice" if (_ADVICE_RE.search(body_norm) and "no advice" not in body_norm) else "emotional_listen"
-        return RouteDecision(
-            primary_mode=mode,
-            secondary_intents=secondary,
-            should_retrieve="none",
-            confidence=0.88,
-            language=lang,
-            explicit_language=explicit_lang,
-            reason="emotional_or_listening_turn",
-        )
-
-    # 9. Explicit book-related query
-    if explicit_book:
-        return RouteDecision(
-            primary_mode="book_question",
-            secondary_intents=secondary,
-            should_retrieve="book_explicit",
-            confidence=0.94,
-            language=lang,
-            explicit_language=explicit_lang,
-            reason="explicit_book_reference",
-        )
-
-    # 10. Contextual follow-up (inherits previous turn's book vs. non-book topic!)
-    if _FOLLOWUP_RE.search(body_norm) or (explicit_lang and len(body_norm.split()) <= 8 and history):
-        if has_book and _last_turn_was_book(history):
-            return RouteDecision(
-                primary_mode="book_followup",
-                secondary_intents=secondary,
-                should_retrieve="book_followup",
-                confidence=0.86,
-                language=lang,
-                explicit_language=explicit_lang,
-                reason="contextual_book_followup",
-            )
-        return RouteDecision(
-            primary_mode="general_knowledge",
-            secondary_intents=secondary,
-            should_retrieve="none",
-            confidence=0.85,
-            language=lang,
-            explicit_language=explicit_lang,
-            reason="contextual_nonbook_followup",
-        )
-
-    # 11. Clearly off-topic technical / everyday queries (bypass RAG even when book is uploaded!)
-    if _OFFTOPIC_TECH_RE.search(body_norm) and not explicit_book:
-        return RouteDecision(
-            primary_mode="technical" if re.search(r"\b(python|javascript|typescript|java|rust|golang|docker|kubernetes|k8s|sql|postgres|redis|react|linux|git|http|api|json|yaml|cpu|gpu|ram|algorithm|compile)\b", body_norm) else "general_knowledge",
-            secondary_intents=secondary,
-            should_retrieve="none",
-            confidence=0.9,
-            language=lang,
-            explicit_language=explicit_lang,
-            reason="offtopic_general_or_technical",
-        )
-
-    # 12. Creative writing / summarization / advice
-    if _CREATIVE_RE.search(body_norm):
-        return RouteDecision(
-            primary_mode="creative_writing",
-            secondary_intents=secondary,
-            should_retrieve="none",
-            confidence=0.88,
-            language=lang,
-            explicit_language=explicit_lang,
-            reason="creative_writing_request",
-        )
-    if _SUMMARIZE_RE.search(body_norm):
-        return RouteDecision(
-            primary_mode="book_question" if (has_book and _last_turn_was_book(history)) else "summarization",
-            secondary_intents=secondary,
-            should_retrieve="book_followup" if (has_book and _last_turn_was_book(history)) else "none",
-            confidence=0.82,
-            language=lang,
-            explicit_language=explicit_lang,
-            reason="summarization_request",
-        )
-    if _ADVICE_RE.search(body_norm):
-        return RouteDecision(
-            primary_mode="advice",
-            secondary_intents=secondary,
-            should_retrieve="none",
-            confidence=0.82,
-            language=lang,
-            explicit_language=explicit_lang,
-            reason="advice_request",
-        )
-
-    # 13. Non-book default vs. maybe-book when a book is active and topic could plausibly match
-    if has_book and (
-        re.search(r"\b(character|protagonist|ending|plot|theme|quote|meaning\s+of|who\s+is|what\s+happened|why\s+did)\b", body_norm)
-        or _last_turn_was_book(history)
-    ):
-        return RouteDecision(
-            primary_mode="book_discuss",
-            secondary_intents=secondary,
-            should_retrieve="book_maybe",  # Relevance threshold decides whether to keep hits!
-            confidence=0.68,
-            language=lang,
-            explicit_language=explicit_lang,
-            reason="possible_book_topic_gated_by_score",
-        )
-
-    # 14. Default casual / general conversation (no forced book retrieval)
-    is_question = "?" in raw or bool(re.match(r"^(?:what|who|where|when|why|how|is|are|can|does|explain|define|tell)\b", body_norm))
+    intent_dec = classify_intent(
+        user_text,
+        history=history,
+        dialogue_state=dialogue_state,
+        has_book=has_book,
+        book_hash=book_hash,
+    )
+    sec_strs = [s.value.lower() for s in intent_dec.secondary_intents]
+    if "social_greeting" in sec_strs and "greeting" not in sec_strs:
+        sec_strs.append("greeting")
     return RouteDecision(
-        primary_mode="general_knowledge" if is_question else "casual",
-        secondary_intents=secondary,
-        should_retrieve="none",
-        confidence=0.75,
-        language=lang,
-        explicit_language=explicit_lang,
-        reason="default_general_or_casual",
+        primary_mode=intent_dec.route_mode,
+        secondary_intents=sec_strs,
+        should_retrieve=intent_dec.should_retrieve,
+        confidence=intent_dec.confidence,
+        language=intent_dec.language,
+        explicit_language=intent_dec.explicit_language,
+        is_grief_sensitive=intent_dec.is_grief_sensitive,
+        is_short_social=intent_dec.is_short_social,
+        reason=intent_dec.reason,
+        intent_decision=intent_dec,
     )

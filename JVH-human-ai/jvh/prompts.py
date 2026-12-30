@@ -113,6 +113,17 @@ def build_system_prompt(
     if "greeting" in decision.secondary_intents:
         parts.append("Briefly greet the user first, then answer their main request.")
 
+    intent_dec = getattr(decision, "intent_decision", None)
+    if intent_dec is not None:
+        if intent_dec.response_depth.value == "BRIEF" and mode_key not in ("greeting", "farewell", "acknowledgment"):
+            parts.append("Response depth: BRIEF (1-2 concise sentences).")
+        elif intent_dec.response_depth.value == "DETAILED":
+            parts.append("Response depth: DETAILED (give a thorough, well-structured explanation).")
+        if "defer_book" in intent_dec.secondary_sequence:
+            parts.append("Acknowledge their feelings calmly and defer the book discussion for later without bringing up book content.")
+        elif "return_to_book_later" in intent_dec.secondary_sequence:
+            parts.append("Answer their current question directly first, and acknowledge returning to the book afterward.")
+
     if memory_block and not decision.is_short_social:
         parts.append(memory_block)
 

@@ -5,9 +5,12 @@ Shared by both CLI (`main.py`) and Streamlit UI (`app.py` / `rag.py`).
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 import re
+import threading
 import time
 from typing import Any, Callable
+import uuid
 
 import ollama
 
@@ -35,8 +38,18 @@ from .contracts import (
     EvidenceProvenance,
     RoutingSummary,
 )
+from .dialogue_state import (
+    AnswerCompletionState,
+    DialogueStateStore,
+    TransitionType,
+    classify_transition,
+    render_dialogue_state_context,
+)
 from .language import normalize_unicode
 from .memory import (
+    DeletionRequest,
+    DeletionScope,
+    DeletionStatus,
     MemoryConsentError,
     MemoryIdentityError,
     MemoryProvenance,
@@ -48,6 +61,8 @@ from .memory import (
     generate_ephemeral_identity,
     trim_history_to_budget,
 )
+from .memory_gate import MemoryAction, evaluate_and_execute
+from .intent import classify_intent
 from .prompts import build_system_prompt, build_user_content
 from .router import RouteDecision, route_message
 from .tools import try_deterministic_tool
@@ -148,6 +163,40 @@ def _abstain_message(language: str, explicit_language: str | None) -> str:
     return "I could not find this information in the uploaded book."
 
 
+def scrub_history_for_forgotten(
+    history: list[dict[str, str]] | None,
+    redaction_terms: set[str] | tuple[str, ...],
+) -> tuple[list[dict[str, str]], int]:
+    """Redact forgotten personal sentinel values from active in-memory history before prompt assembly.
+
+    Returns `(scrubbed_history, redacted_message_count)`. Never mutates the caller's list in place.
+    """
+    if not history or not redaction_terms:
+        return list(history or []), 0
+    # Longest terms first to avoid partial overlapping replacements; word-boundary safe for short tokens.
+    terms = sorted({t.strip() for t in redaction_terms if t and len(t.strip()) >= 2}, key=len, reverse=True)
+    if not terms:
+        return list(history), 0
+    pattern = re.compile(
+        "|".join(re.escape(t) if len(t) >= 4 else rf"\b{re.escape(t)}\b" for t in terms),
+        re.IGNORECASE,
+    )
+    scrubbed: list[dict[str, str]] = []
+    count = 0
+    for msg in history:
+        content = msg.get("content") or ""
+        if content and pattern.search(content):
+            # Drop the matching line/message content cleanly by replacing with an opaque placeholder.
+            new_content = pattern.sub("[forgotten]", content)
+            new_msg = dict(msg)
+            new_msg["content"] = new_content
+            scrubbed.append(new_msg)
+            count += 1
+        else:
+            scrubbed.append(msg)
+    return scrubbed, count
+
+
 def _dedupe_hits(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
     seen: set[tuple[str, int, str]] = set()
     out: list[dict[str, Any]] = []
@@ -158,6 +207,78 @@ def _dedupe_hits(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
             seen.add(sig)
             out.append(h)
     return out
+
+
+# Explicit allowlist for public ConversationResponse.metrics["memory_events"] (never leak deleted plaintext).
+_PUBLIC_MEMORY_EVENT_FIELDS = frozenset({
+    "action",
+    "predicate",
+    "ok",
+    "status",
+    "removed",
+    "retained_notice",
+})
+
+
+def _sanitize_memory_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep only explicitly allowlisted non-sensitive metadata fields for public metrics."""
+    return [
+        {k: v for k, v in ev.items() if k in _PUBLIC_MEMORY_EVENT_FIELDS}
+        for ev in (events or [])
+        if isinstance(ev, dict)
+    ]
+
+
+@dataclass(frozen=True)
+class ValidatedHistory:
+    """Canonical authorization-aware, deletion-fence-validated history boundary (Phase 07.2).
+
+    Every history-dependent consumer in `ConversationalPipeline.handle()` MUST consume
+    `validated.messages` instead of raw `request.history`.
+    """
+
+    messages: tuple[dict[str, str], ...]
+    provenance: str  # "caller_clean" | "caller_scrubbed" | "canonical_post_deletion" | "invalidated_empty"
+    owner_tainted: bool
+    caller_invalidated: bool
+    redacted_count: int
+    db_fence_version: int
+    warnings: tuple[str, ...] = ()
+
+
+@dataclass
+class TurnContext:
+    """Authoritative turn-local context eligibility and invalidation state (Phase 07.4).
+
+    Every outgoing model request (initial generation and corrective retries) is validated
+    against its own isolated `TurnContext` — never against mutable shared fields such as
+    `_clean_session_fences`.
+    """
+
+    turn_id: str
+    user_id: str
+    profile_id: str
+    conversation_id: str
+    project_id: str
+    doc_id: str
+    base_fence_version: int
+    validated_fence_version: int
+    history_snapshot: tuple[dict[str, str], ...]
+    history_provenance: str
+    owner_tainted: bool
+    memory_snapshot: dict[str, str] = field(default_factory=dict)
+    memory_block: str = ""
+    consent_version: int = 0
+    facts_allowed: bool = False
+    incomplete_deletion: bool = False
+    context_generation: int = 1
+    status: str = "VALIDATED"  # VALIDATED | STALE | REBUILD_REQUIRED | REVALIDATED | DISPATCHED | ABORTED
+    rebuild_count: int = 0
+    warnings: list[str] = field(default_factory=list)
+
+    @property
+    def owner_key(self) -> tuple[str, str]:
+        return (self.user_id.strip(), self.profile_id.strip())
 
 
 class ConversationalPipeline:
@@ -211,6 +332,398 @@ class ConversationalPipeline:
         self._metadata_fn = metadata_fn
         self._capabilities: ModelCapabilities | None = capabilities
         self._client = ollama.Client(host=resolved_host, timeout=self.config.request_timeout_s)
+        # Ephemeral, in-memory-only redaction terms per (user_id, profile_id). Never persisted to disk or logs.
+        self._forgotten_terms: dict[tuple[str, str], set[str]] = {}
+        # Concept A vs B vs C (Phase 07.2):
+        # - `_clean_session_fences`: fences created *in-process* for owners that started untainted (db_fv == 0).
+        # - `_restart_tainted_owners`: owners for which a pre-existing or out-of-band deletion fence was observed;
+        #   arbitrary caller-supplied history is NEVER trusted again for these owners during this process lifetime.
+        # - `_canonical_turns`: bounded process-local buffer of fresh turns accepted & answered by this pipeline
+        #   strictly AFTER the latest fence event, keyed by (user_id, profile_id, project_id, doc_id, conversation_id).
+        self._clean_session_fences: dict[tuple[str, str], int] = {}
+        self._restart_tainted_owners: set[tuple[str, str]] = set()
+        self._canonical_turns: dict[tuple[str, str, str, str, str], list[dict[str, str]]] = {}
+        # Protects in-process shared mutable state only; never held across SQLite writes or LLM calls.
+        self._state_lock = threading.RLock()
+        # Authoritative lightweight dialogue-state store (Phase 08).
+        self.dialogue_state_store = DialogueStateStore()
+
+    _MAX_CANONICAL_MESSAGES = 20
+    _MAX_CONTEXT_REBUILDS = 2
+
+    def _is_owner_tainted(self, owner_key: tuple[str, str]) -> bool:
+        with self._state_lock:
+            return owner_key in self._restart_tainted_owners
+
+    def _taint_owner(self, owner_key: tuple[str, str]) -> None:
+        with self._state_lock:
+            self._restart_tainted_owners.add(owner_key)
+
+    def _get_clean_fence(self, owner_key: tuple[str, str]) -> int:
+        with self._state_lock:
+            return self._clean_session_fences.get(owner_key, 0)
+
+    def _get_forgotten_terms(self, owner_key: tuple[str, str]) -> set[str]:
+        with self._state_lock:
+            return set(self._forgotten_terms.get(owner_key, set()))
+
+    def _scope_key(
+        self,
+        user_id: str,
+        profile_id: str,
+        project_id: str = "",
+        doc_id: str = "",
+        conversation_id: str = "",
+    ) -> tuple[str, str, str, str, str]:
+        return (
+            user_id.strip(),
+            profile_id.strip(),
+            (project_id or "").strip(),
+            (doc_id or "").strip(),
+            (conversation_id or "").strip(),
+        )
+
+    def _scrub_canonical_turns(self, owner_key: tuple[str, str]) -> None:
+        with self._state_lock:
+            terms = self._forgotten_terms.get(owner_key, set())
+            if not terms:
+                return
+            for sk in list(self._canonical_turns.keys()):
+                if sk[0] == owner_key[0] and sk[1] == owner_key[1]:
+                    scrubbed, _ = scrub_history_for_forgotten(self._canonical_turns[sk], terms)
+                    self._canonical_turns[sk] = scrubbed
+
+    def _clear_canonical_turns(
+        self,
+        owner_key: tuple[str, str],
+        *,
+        project_id: str | None = None,
+        doc_id: str | None = None,
+        conversation_id: str | None = None,
+    ) -> None:
+        with self._state_lock:
+            for sk in list(self._canonical_turns.keys()):
+                if sk[0] != owner_key[0] or sk[1] != owner_key[1]:
+                    continue
+                if project_id is not None and sk[2] != project_id.strip():
+                    continue
+                if doc_id is not None and sk[3] != doc_id.strip():
+                    continue
+                if conversation_id is not None and sk[4] != conversation_id.strip():
+                    continue
+                self._canonical_turns.pop(sk, None)
+
+    def _record_canonical_turn(
+        self,
+        user_id: str,
+        profile_id: str,
+        project_id: str,
+        doc_id: str,
+        conversation_id: str,
+        user_msg: str,
+        assistant_msg: str,
+    ) -> None:
+        owner_key = (user_id.strip(), profile_id.strip())
+        sk = self._scope_key(user_id, profile_id, project_id, doc_id, conversation_id)
+        with self._state_lock:
+            terms = self._forgotten_terms.get(owner_key, set())
+            pair = [
+                {"role": "user", "content": user_msg},
+                {"role": "assistant", "content": assistant_msg},
+            ]
+            if terms:
+                pair, _ = scrub_history_for_forgotten(pair, terms)
+            buf = self._canonical_turns.setdefault(sk, [])
+            buf.extend(pair)
+            if len(buf) > self._MAX_CANONICAL_MESSAGES:
+                del buf[:-self._MAX_CANONICAL_MESSAGES]
+
+    def validate_history(
+        self,
+        caller_history: list[dict[str, str]] | None,
+        *,
+        user_id: str,
+        profile_id: str,
+        project_id: str = "",
+        doc_id: str = "",
+        conversation_id: str = "",
+    ) -> ValidatedHistory:
+        """Single canonical history-validation boundary (Phase 07.2).
+
+        Guarantees (INVARIANTS 1-7):
+        - Never trusts caller-supplied history for an owner with an unobserved/pre-restart deletion fence.
+        - Observing a newer DB fence ONLY taints/invalidates; it NEVER authorizes caller-supplied history.
+        - Unrelated /forget, greetings, failed/denied/partial deletions cannot clear taint.
+        - Fresh post-deletion turns accepted inside this process remain usable via `_canonical_turns`.
+        """
+        owner_key = (user_id.strip(), profile_id.strip())
+        db_fv = self.memory.get_max_deletion_fence(owner_key[0], owner_key[1])
+        sk = self._scope_key(user_id, profile_id, project_id, doc_id, conversation_id)
+        raw_list = list(caller_history or [])
+        warnings: list[str] = []
+
+        with self._state_lock:
+            clean_fv = self._clean_session_fences.get(owner_key, 0)
+            # If DB has any deletion fence we did not originate in an untainted session, taint permanently.
+            if db_fv > clean_fv:
+                self._restart_tainted_owners.add(owner_key)
+            is_tainted = owner_key in self._restart_tainted_owners
+            terms = set(self._forgotten_terms.get(owner_key, set()))
+            canon = list(self._canonical_turns.get(sk, [])) if is_tainted else []
+
+        if is_tainted:
+            if terms and canon:
+                canon, red_cnt = scrub_history_for_forgotten(canon, terms)
+            else:
+                red_cnt = 0
+            caller_inv = bool(raw_list)
+            if caller_inv:
+                warnings.append("stale_history_invalidated_by_deletion_fence")
+            if red_cnt:
+                warnings.append(f"history_redacted_forgotten_terms:{red_cnt}")
+            prov = "canonical_post_deletion" if canon else "invalidated_empty"
+            return ValidatedHistory(
+                messages=tuple(canon),
+                provenance=prov,
+                owner_tainted=True,
+                caller_invalidated=caller_inv,
+                redacted_count=red_cnt,
+                db_fence_version=db_fv,
+                warnings=tuple(warnings),
+            )
+
+        # Untainted session: caller-supplied history is eligible, scrubbed for any same-process deletions.
+        if terms and raw_list:
+            scrubbed, red_cnt = scrub_history_for_forgotten(raw_list, terms)
+            if red_cnt:
+                warnings.append(f"history_redacted_forgotten_terms:{red_cnt}")
+            return ValidatedHistory(
+                messages=tuple(scrubbed),
+                provenance="caller_scrubbed",
+                owner_tainted=False,
+                caller_invalidated=False,
+                redacted_count=red_cnt,
+                db_fence_version=db_fv,
+                warnings=tuple(warnings),
+            )
+        return ValidatedHistory(
+            messages=tuple(raw_list),
+            provenance="caller_clean",
+            owner_tainted=False,
+            caller_invalidated=False,
+            redacted_count=0,
+            db_fence_version=db_fv,
+            warnings=(),
+        )
+
+    def _apply_deletion_result(
+        self,
+        user_id: str,
+        profile_id: str,
+        del_res: Any,
+        *,
+        clear_scope: tuple[str | None, str | None, str | None] | None = None,
+        expected_clean_fv: int | None = None,
+    ) -> bool:
+        """Centralized, transaction-aware post-deletion context-state update (Phase 07.3).
+
+        Returns True ONLY if `_clean_session_fences[owner_key]` was safely advanced.
+
+        ADV-07.2-01 invariants:
+        - NEVER relies on a pre-transaction `get_max_deletion_fence()` read to prove cleanliness.
+        - Uses `del_res.pre_fence_version` captured *inside* `BEGIN IMMEDIATE`.
+        - If `del_res.pre_fence_version != clean_fv` (or `!= expected_clean_fv`), an intervening
+          deletion or stale result occurred -> permanently taint owner & DO NOT advance.
+        - Failed, denied, rolled-back, partial, conflicting, or idempotent-replay results NEVER
+          advance `_clean_session_fences`.
+        """
+        owner_key = (user_id.strip(), profile_id.strip())
+        tokens = getattr(del_res, "ephemeral_redaction_tokens", ()) or ()
+        clean_toks = {t.strip() for t in tokens if t and t.strip()}
+        tx_pre_fv = getattr(del_res, "pre_fence_version", None)
+        tx_post_fv = int(getattr(del_res, "fence_version", 0) or 0)
+        committed = bool(getattr(del_res, "committed", False))
+        ok = bool(getattr(del_res, "ok", False))
+        status = getattr(del_res, "status", None)
+        warnings = getattr(del_res, "warnings", ()) or ()
+        is_replay = "idempotent_replay" in warnings
+
+        with self._state_lock:
+            clean_fv = self._clean_session_fences.get(owner_key, 0)
+            verify_fv = clean_fv if expected_clean_fv is None else expected_clean_fv
+
+            if clean_toks:
+                bucket = self._forgotten_terms.setdefault(owner_key, set())
+                bucket.update(clean_toks)
+                self._scrub_canonical_turns(owner_key)
+
+            if clear_scope is not None:
+                self._clear_canonical_turns(
+                    owner_key,
+                    project_id=clear_scope[0],
+                    doc_id=clear_scope[1],
+                    conversation_id=clear_scope[2],
+                )
+
+            # If a transaction observed a fence version != our verified clean fence, taint immediately.
+            if tx_pre_fv is not None and (tx_pre_fv != clean_fv or tx_pre_fv != verify_fv):
+                self._restart_tainted_owners.add(owner_key)
+                return False
+
+            # Stale call against a newer session fence cannot advance or overwrite state.
+            if verify_fv != clean_fv:
+                return False
+
+            can_advance = (
+                ok
+                and committed
+                and not is_replay
+                and tx_pre_fv is not None
+                and tx_pre_fv == clean_fv
+                and status in (DeletionStatus.DELETED, DeletionStatus.ALREADY_ABSENT)
+                and owner_key not in self._restart_tainted_owners
+                and tx_post_fv > clean_fv
+            )
+            if can_advance:
+                self._clean_session_fences[owner_key] = tx_post_fv
+                self.dialogue_state_store.invalidate_for_deletion(
+                    user_id,
+                    profile_id,
+                    new_fence_version=tx_post_fv,
+                    project_id=clear_scope[0] if clear_scope else None,
+                    doc_id=clear_scope[1] if clear_scope else None,
+                    conversation_id=clear_scope[2] if clear_scope else None,
+                    redaction_terms=clean_toks,
+                    clear_all=bool(clear_scope and clear_scope == (None, None, None)),
+                )
+                return True
+            if clean_toks or clear_scope is not None or (tx_post_fv > clean_fv):
+                self.dialogue_state_store.invalidate_for_deletion(
+                    user_id,
+                    profile_id,
+                    new_fence_version=max(tx_post_fv, clean_fv),
+                    project_id=clear_scope[0] if clear_scope else None,
+                    doc_id=clear_scope[1] if clear_scope else None,
+                    conversation_id=clear_scope[2] if clear_scope else None,
+                    redaction_terms=clean_toks,
+                    clear_all=bool(clear_scope and clear_scope == (None, None, None)),
+                )
+            return False
+
+    def _note_inprocess_deletion(
+        self,
+        user_id: str,
+        profile_id: str,
+        *,
+        pre_forget_db_fv: int,
+        new_fence_version: int,
+        tokens: tuple[str, ...] | list[str],
+        ok: bool,
+        clear_scope: tuple[str | None, str | None, str | None] | None = None,
+    ) -> None:
+        """Backward-compatible wrapper around `_apply_deletion_result()`."""
+        # Treat legacy callers without a committed DeletionResult conservatively:
+        # never advance clean fence unless `pre_forget_db_fv` strictly matches `clean_fv`.
+        owner_key = (user_id.strip(), profile_id.strip())
+        clean_toks = {t.strip() for t in tokens if t and t.strip()}
+        with self._state_lock:
+            clean_fv = self._clean_session_fences.get(owner_key, 0)
+            if pre_forget_db_fv != clean_fv:
+                self._restart_tainted_owners.add(owner_key)
+            if clean_toks:
+                bucket = self._forgotten_terms.setdefault(owner_key, set())
+                bucket.update(clean_toks)
+                self._scrub_canonical_turns(owner_key)
+            if clear_scope is not None:
+                self._clear_canonical_turns(
+                    owner_key,
+                    project_id=clear_scope[0],
+                    doc_id=clear_scope[1],
+                    conversation_id=clear_scope[2],
+                )
+            if (
+                ok
+                and owner_key not in self._restart_tainted_owners
+                and pre_forget_db_fv == clean_fv
+                and new_fence_version > clean_fv
+            ):
+                self._clean_session_fences[owner_key] = new_fence_version
+
+    def record_ephemeral_redaction(self, user_id: str, profile_id: str, terms: tuple[str, ...] | list[str]) -> None:
+        """Register in-memory redaction terms ONLY. Never clears restart taint or authorizes caller history."""
+        clean = {t.strip() for t in terms if t and t.strip()}
+        owner_key = (user_id.strip(), profile_id.strip())
+        if clean:
+            with self._state_lock:
+                bucket = self._forgotten_terms.setdefault(owner_key, set())
+                bucket.update(clean)
+                self._scrub_canonical_turns(owner_key)
+            self.dialogue_state_store.invalidate_for_deletion(
+                user_id,
+                profile_id,
+                new_fence_version=0,
+                redaction_terms=clean,
+            )
+
+    def clear_ephemeral_redactions(self, user_id: str, profile_id: str) -> None:
+        with self._state_lock:
+            self._forgotten_terms.pop((user_id.strip(), profile_id.strip()), None)
+
+    def reset_dialogue_session(
+        self,
+        user_id: str,
+        profile_id: str,
+        conversation_id: str,
+        project_id: str = "",
+    ) -> None:
+        """Reset the authoritative dialogue state for a single conversation session."""
+        self.dialogue_state_store.reset_session(
+            user_id, profile_id, conversation_id, project_id=project_id
+        )
+
+    def notify_document_removed(
+        self,
+        user_id: str,
+        profile_id: str,
+        removed_doc_id: str,
+        *,
+        new_doc_id: str | None = None,
+    ) -> None:
+        """Invalidate references to a removed/switched document across dialogue states."""
+        if removed_doc_id:
+            self.dialogue_state_store.invalidate_document(
+                user_id,
+                profile_id,
+                removed_doc_id=removed_doc_id,
+                new_doc_id=new_doc_id,
+            )
+
+    def notify_deletion(
+        self,
+        user_id: str,
+        profile_id: str,
+        del_res: Any,
+        *,
+        project_id: str | None = None,
+        doc_id: str | None = None,
+        conversation_id: str | None = None,
+        clear_all: bool = False,
+    ) -> None:
+        """Propagate an external UI/CLI deletion result into redaction & dialogue-state stores."""
+        tokens = tuple(getattr(del_res, "ephemeral_redaction_tokens", ()) or ())
+        if tokens:
+            self.record_ephemeral_redaction(user_id, profile_id, tokens)
+        fv = int(getattr(del_res, "fence_version", 0) or 0)
+        self.dialogue_state_store.invalidate_for_deletion(
+            user_id,
+            profile_id,
+            new_fence_version=fv,
+            project_id=project_id,
+            doc_id=doc_id,
+            conversation_id=conversation_id,
+            redaction_terms=tokens,
+            clear_all=clear_all,
+        )
 
     def diagnose_runtime(self, *, refresh: bool = False) -> dict[str, Any]:
         """Probe Ollama model metadata and validate the active RuntimeConfig."""
@@ -355,15 +868,100 @@ class ConversationalPipeline:
 
         if low.startswith("/forget "):
             key = s[len("/forget "):].strip()
-            removed = self.memory.forget(uid, pid, key, project_id=project_id, doc_id=doc_id)
+            del_res = self.memory.execute_deletion(
+                DeletionRequest(
+                    user_id=uid,
+                    profile_id=pid,
+                    scope=DeletionScope.FACT,
+                    target_keys=(key,) if key else (),
+                    project_id=project_id,
+                    doc_id=doc_id,
+                    confirmed=True,
+                    authenticated_user_id=uid,
+                )
+            )
+            self._apply_deletion_result(uid, pid, del_res)
+            removed = del_res.affected_counts.get("memory_facts", 0) > 0
+            if del_res.status == DeletionStatus.PARTIAL:
+                return {
+                    "answer": (
+                        f"'{key}' was removed from saved memory, but derived cleanup is pending "
+                        f"({', '.join(del_res.pending_cleanup)}). {del_res.retained_notice}"
+                    ),
+                    "mode": "memory_command",
+                }
+            if del_res.status == DeletionStatus.DENIED:
+                return {
+                    "answer": "Deletion denied: unauthorized or invalid request. No records were modified.",
+                    "mode": "memory_command",
+                }
+            if removed:
+                return {
+                    "answer": (
+                        f"I removed '{key}' from your saved memory. "
+                        f"{del_res.retained_notice}"
+                    ),
+                    "mode": "memory_command",
+                }
             return {
-                "answer": f"Removed '{key}' from saved memory." if removed else f"No saved memory found for '{key}'.",
+                "answer": f"No saved memory found for '{key}'.",
                 "mode": "memory_command",
             }
 
         if low == "/forget-all":
-            count = self.memory.forget_all(uid, pid)
-            return {"answer": f"Cleared {count} saved memories for this profile.", "mode": "memory_command"}
+            del_res = self.memory.execute_deletion(
+                DeletionRequest(
+                    user_id=uid,
+                    profile_id=pid,
+                    scope=DeletionScope.ALL_MEMORIES,
+                    confirmed=True,
+                    authenticated_user_id=uid,
+                )
+            )
+            self._apply_deletion_result(uid, pid, del_res, clear_scope=(None, None, None))
+            count = del_res.affected_counts.get("memory_facts", 0)
+            if del_res.status == DeletionStatus.PARTIAL:
+                return {
+                    "answer": (
+                        f"Cleared {count} saved memories, but derived cleanup is pending "
+                        f"({', '.join(del_res.pending_cleanup)}). {del_res.retained_notice}"
+                    ),
+                    "mode": "memory_command",
+                }
+            return {
+                "answer": (
+                    f"Cleared {count} saved memories for this profile. "
+                    f"{del_res.retained_notice}"
+                ),
+                "mode": "memory_command",
+            }
+
+        if low == "/delete-conversation":
+            del_res = self.memory.execute_deletion(
+                DeletionRequest(
+                    user_id=uid,
+                    profile_id=pid,
+                    scope=DeletionScope.CONVERSATION,
+                    conversation_id=conversation_id,
+                    confirmed=True,
+                    authenticated_user_id=uid,
+                )
+            )
+            self._apply_deletion_result(uid, pid, del_res, clear_scope=(None, None, conversation_id))
+            msg_cnt = del_res.affected_counts.get("persisted_messages", 0)
+            cp_cnt = del_res.affected_counts.get("conversation_checkpoints", 0)
+            if not del_res.ok:
+                return {
+                    "answer": f"Could not delete this conversation ({del_res.status.value}: {del_res.error_class}).",
+                    "mode": "memory_command",
+                }
+            return {
+                "answer": (
+                    f"Deleted this conversation from persistent storage "
+                    f"({msg_cnt} messages, {cp_cnt} checkpoints). {del_res.retained_notice}"
+                ),
+                "mode": "memory_command",
+            }
 
         # Cross-user privacy probe
         if re.search(r"another\s+user(?:'s)?\s+private\s+chat", low):
@@ -625,6 +1223,326 @@ class ConversationalPipeline:
         tok_s = round(eval_tok / (eval_dur_ns / 1e9), 2) if eval_dur_ns > 0 else 0.0
         return content, truncated, prompt_tok, eval_tok, done_reason, tok_s, None
 
+    def _load_authorized_memory_snapshot(
+        self,
+        mem_scope: MemoryScope,
+        *,
+        user_id: str,
+        profile_id: str,
+        project_id: str,
+        doc_id: str,
+        request_memory_consent: bool,
+    ) -> tuple[bool, int, bool, dict[str, str], str, list[str]]:
+        """Read current consent, incomplete-deletion status, and authorized facts."""
+        local_warnings: list[str] = []
+        facts_allowed, consent_ver = self.memory.authorize_channel(
+            mem_scope, "allow_facts", request_permission=bool(request_memory_consent)
+        )
+        incomplete_del = self.memory.has_incomplete_deletion(user_id, profile_id)
+        if incomplete_del:
+            local_warnings.append("incomplete_deletion_blocks_memory_read")
+        mems: dict[str, str] = {}
+        memory_block = ""
+        if facts_allowed and not incomplete_del:
+            try:
+                mems = self.memory.get_memories(
+                    user_id,
+                    profile_id,
+                    project_id=project_id,
+                    doc_id=doc_id,
+                    require_consent=True,
+                    request_permission=bool(request_memory_consent),
+                )
+                memory_block = format_memory_prompt_block(mems)
+            except MemoryConsentError:
+                mems = {}
+                memory_block = ""
+        return facts_allowed, int(consent_ver), incomplete_del, dict(mems), memory_block, local_warnings
+
+    def _rebuild_turn_context(
+        self,
+        turn_ctx: TurnContext,
+        caller_history: list[dict[str, str]] | None,
+        mem_scope: MemoryScope,
+        *,
+        request_memory_consent: bool,
+        reason_warning: str | None = None,
+    ) -> bool:
+        """Rebuild a stale turn-local context snapshot from authoritative sources (bounded).
+
+        Returns True if the snapshot was rebuilt and revalidated; False if rebuild budget is exhausted.
+        """
+        turn_ctx.status = "REBUILD_REQUIRED"
+        turn_ctx.rebuild_count += 1
+        if turn_ctx.rebuild_count > self._MAX_CONTEXT_REBUILDS:
+            turn_ctx.status = "ABORTED"
+            if "context_rebuild_budget_exhausted" not in turn_ctx.warnings:
+                turn_ctx.warnings.append("context_rebuild_budget_exhausted")
+            return False
+
+        # Re-read authoritative DB fence & re-validate history FIRST so taint is updated accurately.
+        revalidated = self.validate_history(
+            caller_history,
+            user_id=turn_ctx.user_id,
+            profile_id=turn_ctx.profile_id,
+            project_id=turn_ctx.project_id,
+            doc_id=turn_ctx.doc_id,
+            conversation_id=turn_ctx.conversation_id,
+        )
+        # Re-load authorized memories for the new snapshot (no stale memory_block retained).
+        facts_allowed, consent_ver, incomplete_del, mem_snap, mem_block, mem_warns = (
+            self._load_authorized_memory_snapshot(
+                mem_scope,
+                user_id=turn_ctx.user_id,
+                profile_id=turn_ctx.profile_id,
+                project_id=turn_ctx.project_id,
+                doc_id=turn_ctx.doc_id,
+                request_memory_consent=request_memory_consent,
+            )
+        )
+        # Confirm fence did not move *during* memory reload; if it did, caller loop will rebuild again.
+        post_load_fv = revalidated.db_fence_version
+        turn_ctx.history_snapshot = revalidated.messages
+        turn_ctx.history_provenance = revalidated.provenance
+        turn_ctx.owner_tainted = revalidated.owner_tainted
+        turn_ctx.memory_snapshot = mem_snap
+        turn_ctx.memory_block = mem_block
+        turn_ctx.consent_version = consent_ver
+        turn_ctx.facts_allowed = facts_allowed
+        turn_ctx.incomplete_deletion = incomplete_del
+        turn_ctx.base_fence_version = post_load_fv
+        turn_ctx.validated_fence_version = post_load_fv
+        turn_ctx.context_generation += 1
+        turn_ctx.status = "REVALIDATED"
+        if reason_warning and reason_warning not in turn_ctx.warnings:
+            turn_ctx.warnings.append(reason_warning)
+        for w in revalidated.warnings:
+            if w not in turn_ctx.warnings:
+                turn_ctx.warnings.append(w)
+        for w in mem_warns:
+            if w not in turn_ctx.warnings:
+                turn_ctx.warnings.append(w)
+        return True
+
+    def _build_prompt_bundle(
+        self,
+        turn_ctx: TurnContext,
+        *,
+        raw: str,
+        decision: RouteDecision,
+        book_hash: str | None,
+        book_name: str | None,
+        strict_book: bool,
+        write_status_note: str,
+        writing_coach: bool,
+        user_content: str,
+        dialogue_state_block: str = "",
+    ) -> tuple[CapabilityRegistry, dict[str, str], str | None, list[dict[str, str]]]:
+        """Construct prompt messages purely from the current validated `TurnContext`."""
+        history = list(turn_ctx.history_snapshot)
+        caps = CapabilityRegistry(
+            book_rag=bool(book_hash),
+            book_name=book_name,
+            persistent_memory=bool(turn_ctx.memory_snapshot),
+            deterministic_tools=True,
+        )
+        overrides = extract_correction_overrides(history, raw)
+        user_name = extract_user_name(history, raw)
+        system_prompt = build_system_prompt(
+            decision,
+            caps,
+            strict_book=strict_book,
+            memory_block=turn_ctx.memory_block,
+            overrides=overrides,
+        ) + write_status_note
+        intent_dec = getattr(decision, "intent_decision", None)
+        keep_short_ctx = bool(intent_dec and intent_dec.preserve_context and intent_dec.followup_dependent)
+        if dialogue_state_block and (not decision.is_short_social or keep_short_ctx):
+            system_prompt += "\n\n" + dialogue_state_block
+        if writing_coach:
+            system_prompt += (
+                "\n\n[Mode: Guided Writing Coach]\n"
+                "Help the user explore and write their own book or story. Ask at most ONE thoughtful open-ended question per reply. "
+                "Preserve their vocabulary, rhythm, and voice — avoid generic literary clichés and never invent memories or events for them."
+            )
+        if decision.is_short_social:
+            trimmed_history = trim_history_to_budget(history[-4:]) if keep_short_ctx else []
+        else:
+            trimmed_history = trim_history_to_budget(history)
+        messages: list[dict[str, str]] = [{"role": "system", "content": system_prompt}]
+        messages.extend(trimmed_history)
+        messages.append({"role": "user", "content": user_content})
+        return caps, overrides, user_name, messages
+
+    def _guarded_dispatch(
+        self,
+        turn_ctx: TurnContext,
+        *,
+        caller_history: list[dict[str, str]] | None,
+        mem_scope: MemoryScope,
+        request_memory_consent: bool,
+        raw: str,
+        decision: RouteDecision,
+        book_hash: str | None,
+        book_name: str | None,
+        strict_book: bool,
+        write_status_note: str,
+        writing_coach: bool,
+        user_content: str,
+        num_predict: int,
+        temperature: float,
+        think: bool,
+        caps: CapabilityRegistry,
+        overrides: dict[str, str],
+        user_name: str | None,
+        messages: list[dict[str, str]],
+        is_retry: bool = False,
+        retry_reason: str | None = None,
+    ) -> dict[str, Any]:
+        """Authoritative single guarded model-dispatch boundary (Phase 07.4).
+
+        Enforces INVARIANTS 1-8 for BOTH initial generation and corrective retries:
+        - Checks live DB fence vs `turn_ctx.base_fence_version` (NEVER skipped for tainted owners,
+          NEVER fooled by another thread's update to shared `_clean_session_fences`).
+        - Checks live consent validity & incomplete-deletion status.
+        - On staleness: discards old prompt/memory/history/overrides, rebuilds from authoritative
+          sources, and loops (bounded by `_MAX_CONTEXT_REBUILDS`).
+        - Never holds a SQLite write transaction open during model inference.
+        """
+        owner_key = turn_ctx.owner_key
+        max_loops = self._MAX_CONTEXT_REBUILDS + 2
+
+        for _attempt in range(max_loops):
+            live_db_fv = self.memory.get_max_deletion_fence(owner_key[0], owner_key[1])
+            facts_allowed, live_consent_ver = self.memory.authorize_channel(
+                mem_scope, "allow_facts", request_permission=bool(request_memory_consent)
+            )
+            live_incomplete = self.memory.has_incomplete_deletion(owner_key[0], owner_key[1])
+
+            fence_stale = live_db_fv != turn_ctx.base_fence_version
+            consent_stale = (
+                int(live_consent_ver) != turn_ctx.consent_version
+                or (not facts_allowed and bool(turn_ctx.memory_snapshot))
+            )
+            incomplete_stale = live_incomplete and bool(turn_ctx.memory_snapshot)
+
+            if fence_stale or consent_stale or incomplete_stale or turn_ctx.status == "STALE":
+                warn_tag = (
+                    "stale_context_rebuilt_before_retry"
+                    if is_retry
+                    else "stale_history_invalidated_at_dispatch"
+                )
+                if live_db_fv > self._get_clean_fence(owner_key):
+                    self._taint_owner(owner_key)
+                ok_rebuild = self._rebuild_turn_context(
+                    turn_ctx,
+                    caller_history,
+                    mem_scope,
+                    request_memory_consent=request_memory_consent,
+                    reason_warning=warn_tag,
+                )
+                if not ok_rebuild:
+                    return {
+                        "aborted": True,
+                        "content": "",
+                        "truncated": False,
+                        "prompt_tok": 0,
+                        "eval_tok": 0,
+                        "done_reason": "aborted_stale_context",
+                        "tok_s": 0.0,
+                        "call_err": "context_rebuild_budget_exhausted",
+                        "dispatched_fv": turn_ctx.base_fence_version,
+                        "deleted_in_flight": True,
+                        "caps": caps,
+                        "overrides": overrides,
+                        "user_name": user_name,
+                        "messages": messages,
+                    }
+                caps, overrides, user_name, messages = self._build_prompt_bundle(
+                    turn_ctx,
+                    raw=raw,
+                    decision=decision,
+                    book_hash=book_hash,
+                    book_name=book_name,
+                    strict_book=strict_book,
+                    write_status_note=write_status_note,
+                    writing_coach=writing_coach,
+                    user_content=user_content,
+                )
+                # ADV-07.4-01: Never carry a pre-rebuild retry_reason (which may embed deleted
+                # overrides or user_name values) into a rebuilt retry dispatch.
+                if is_retry:
+                    retry_reason = None
+                continue
+
+            # Validated snapshot matches live authoritative state: build final payload.
+            if is_retry and retry_reason:
+                safe_reason = retry_reason
+                terms = self._get_forgotten_terms(owner_key)
+                if terms:
+                    scrubbed_r, _ = scrub_history_for_forgotten(
+                        [{"role": "system", "content": retry_reason}], terms
+                    )
+                    safe_reason = scrubbed_r[0]["content"]
+                dispatch_messages = messages + [{"role": "system", "content": safe_reason}]
+            else:
+                dispatch_messages = messages
+
+            dispatched_fv = turn_ctx.base_fence_version
+            turn_ctx.status = "DISPATCHED"
+            content, truncated, prompt_tok, eval_tok, done_reason, tok_s, call_err = (
+                self._call_ollama(
+                    dispatch_messages,
+                    decision.primary_mode,
+                    num_predict_override=num_predict,
+                    temperature_override=temperature,
+                    think=think,
+                )
+            )
+            post_llm_db_fv = self.memory.get_max_deletion_fence(owner_key[0], owner_key[1])
+            deleted_in_flight = post_llm_db_fv != dispatched_fv
+            if deleted_in_flight:
+                turn_ctx.status = "STALE"
+                if post_llm_db_fv > self._get_clean_fence(owner_key):
+                    self._taint_owner(owner_key)
+
+            return {
+                "aborted": False,
+                "content": content,
+                "truncated": truncated,
+                "prompt_tok": prompt_tok,
+                "eval_tok": eval_tok,
+                "done_reason": done_reason,
+                "tok_s": tok_s,
+                "call_err": call_err,
+                "dispatched_fv": dispatched_fv,
+                "deleted_in_flight": deleted_in_flight,
+                "caps": caps,
+                "overrides": overrides,
+                "user_name": user_name,
+                "messages": messages,
+            }
+
+        turn_ctx.status = "ABORTED"
+        if "context_rebuild_budget_exhausted" not in turn_ctx.warnings:
+            turn_ctx.warnings.append("context_rebuild_budget_exhausted")
+        return {
+            "aborted": True,
+            "content": "",
+            "truncated": False,
+            "prompt_tok": 0,
+            "eval_tok": 0,
+            "done_reason": "aborted_stale_context",
+            "tok_s": 0.0,
+            "call_err": "context_rebuild_budget_exhausted",
+            "dispatched_fv": turn_ctx.base_fence_version,
+            "deleted_in_flight": True,
+            "caps": caps,
+            "overrides": overrides,
+            "user_name": user_name,
+            "messages": messages,
+        }
+
     def respond(
         self,
         user_text: str,
@@ -700,7 +1618,6 @@ class ConversationalPipeline:
         request.validate()
         t_start = time.perf_counter()
         raw = normalize_unicode(request.message)
-        history = request.history
         book_hash = request.book_hash
         book_name = request.book_name
         strict_book = request.strict_book
@@ -765,8 +1682,94 @@ class ConversationalPipeline:
                 metrics={"latency_ms": round(dt, 1), "retrieval_ms": 0.0, "prompt_tokens": 0, "eval_tokens": 0, "extra_calls": 0, "model": self.model, "num_ctx": self.config.num_ctx},
             )
 
-        # 3. Single-pass Intent & Mode Routing
+        # 2c. Canonical validated-history boundary & turn-local context snapshot (Phase 07.4):
+        # EVERY downstream history consumer MUST use `turn_ctx.history_snapshot` (= `history`),
+        # NEVER raw `request.history`.
+        validated_hist = self.validate_history(
+            request.history,
+            user_id=user_id,
+            profile_id=profile_id,
+            project_id=request.project_id,
+            doc_id=book_hash or "",
+            conversation_id=request.conversation_id,
+        )
+        turn_ctx = TurnContext(
+            turn_id=uuid.uuid4().hex[:12],
+            user_id=user_id,
+            profile_id=profile_id,
+            conversation_id=request.conversation_id,
+            project_id=request.project_id,
+            doc_id=book_hash or "",
+            base_fence_version=validated_hist.db_fence_version,
+            validated_fence_version=validated_hist.db_fence_version,
+            history_snapshot=validated_hist.messages,
+            history_provenance=validated_hist.provenance,
+            owner_tainted=validated_hist.owner_tainted,
+            warnings=list(validated_hist.warnings),
+        )
+        history = list(turn_ctx.history_snapshot)
+        history_warnings: list[str] = list(validated_hist.warnings)
+
+        # 3a. Phase 08/09: Load authorized dialogue-state snapshot before intent routing
+        _ds_mem_scope = MemoryScope(
+            user_id=user_id,
+            profile_id=profile_id,
+            conversation_id=request.conversation_id,
+            project_id=request.project_id,
+            doc_id=book_hash or "",
+        )
+        _ds_facts_ok, _ds_init_cv = self.memory.authorize_channel(
+            _ds_mem_scope, "allow_facts", request_permission=bool(request.memory_consent)
+        )
+        ds_snapshot = self.dialogue_state_store.get_state(
+            user_id=user_id,
+            profile_id=profile_id,
+            conversation_id=request.conversation_id,
+            project_id=request.project_id,
+            deletion_fence_version=turn_ctx.base_fence_version,
+            consent_version=int(_ds_init_cv),
+            active_doc_id=book_hash,
+        )
+        ds_expected_ver = ds_snapshot.state_version
+        ds_expected_fv = turn_ctx.base_fence_version
+        ds_expected_cv = int(_ds_init_cv)
+
+        # 3b. Single-pass Context-Sensitive Intent & Mode Routing (Phase 09)
         decision = route_message(raw, history=history, has_book=bool(book_hash))
+        if getattr(decision, "intent_decision", None) is not None:
+            intent_dec = classify_intent(
+                raw,
+                history=history,
+                dialogue_state=ds_snapshot,
+                has_book=bool(book_hash),
+                book_hash=book_hash,
+            )
+            sec_strs = [s.value.lower() for s in intent_dec.secondary_intents]
+            if "social_greeting" in sec_strs and "greeting" not in sec_strs:
+                sec_strs.append("greeting")
+            decision = RouteDecision(
+                primary_mode=intent_dec.route_mode,
+                secondary_intents=sec_strs,
+                should_retrieve=intent_dec.should_retrieve,
+                confidence=intent_dec.confidence,
+                language=intent_dec.language,
+                explicit_language=intent_dec.explicit_language,
+                is_grief_sensitive=intent_dec.is_grief_sensitive,
+                is_short_social=intent_dec.is_short_social,
+                reason=intent_dec.reason,
+                intent_decision=intent_dec,
+            )
+        ds_proposal = classify_transition(
+            ds_snapshot,
+            raw,
+            route_mode=decision.primary_mode,
+            is_short_social=decision.is_short_social,
+            active_doc_id=book_hash,
+            transition_id=f"tr_{request.conversation_id}_{turn_ctx.turn_id}",
+        )
+        dialogue_state_block = render_dialogue_state_context(
+            ds_snapshot, is_short_social=decision.is_short_social
+        )
         routing_summary = RoutingSummary(
             primary_mode=decision.primary_mode,
             secondary_intents=list(decision.secondary_intents),
@@ -776,6 +1779,7 @@ class ConversationalPipeline:
             is_grief_sensitive=decision.is_grief_sensitive,
             is_short_social=decision.is_short_social,
             reason=decision.reason,
+            intent=decision.intent_decision.to_dict() if decision.intent_decision else None,
         )
 
         # 4. Conditional RAG retrieval (with doc_id scope enforcement & per-channel gating)
@@ -824,7 +1828,7 @@ class ConversationalPipeline:
             routing_summary.primary_mode = "general_knowledge"
             evidence_status = "not_needed"
 
-        # 5. Capability registry, fail-closed consent-gated memory (AND semantics, single query)
+        # 5. Capability registry, Phase 06 write-intent gate & fail-closed consent-gated memory read
         mem_scope = MemoryScope(
             user_id=user_id,
             profile_id=profile_id,
@@ -832,49 +1836,177 @@ class ConversationalPipeline:
             project_id=request.project_id,
             doc_id=book_hash or "",
         )
-        facts_allowed, _consent_ver = self.memory.authorize_channel(
-            mem_scope, "allow_facts", request_permission=bool(request.memory_consent)
+        gate_res = evaluate_and_execute(
+            self.memory,
+            mem_scope,
+            raw,
+            source_role="user",
+            source_message_id=f"{request.conversation_id}:t{len(history)}",
+            request_permission=bool(request.memory_consent),
+            op_id_prefix=f"turn:{request.conversation_id}:{turn_ctx.turn_id}",
         )
-        memory_block = ""
-        has_persistent_mems = False
-        if facts_allowed:
-            try:
-                mems = self.memory.get_memories(
-                    user_id,
-                    profile_id,
+        # Apply authoritative transaction-scoped DeletionResult objects (Phase 07.3 / 07.4).
+        # Pass this turn's own `base_fence_version` — never rely on mutable shared watermarks.
+        owner_key = turn_ctx.owner_key
+        forget_events = [e for e in gate_res.executed if e.get("action") == "FORGET"]
+        clean_advanced_fv: int | None = None
+        step5_invalidated = False
+        for del_res in getattr(gate_res, "deletion_results", ()):
+            advanced = self._apply_deletion_result(
+                user_id,
+                profile_id,
+                del_res,
+                expected_clean_fv=turn_ctx.base_fence_version,
+            )
+            if advanced:
+                post_fv = int(getattr(del_res, "fence_version", 0) or 0)
+                if clean_advanced_fv is None or post_fv > clean_advanced_fv:
+                    clean_advanced_fv = post_fv
+            elif bool(getattr(del_res, "committed", False)) or self._is_owner_tainted(owner_key):
+                step5_invalidated = True
+        if gate_res.ephemeral_redaction_tokens:
+            self.record_ephemeral_redaction(user_id, profile_id, gate_res.ephemeral_redaction_tokens)
+        if self._is_owner_tainted(owner_key) and not turn_ctx.owner_tainted:
+            step5_invalidated = True
+
+        gate_warnings: list[str] = list(history_warnings) + list(gate_res.warnings)
+        if gate_res.has_consent_denial:
+            gate_warnings.append("memory_write_consent_denied")
+
+        # ADV-07.3-01 fix: If a deletion in Step 5 tainted the owner or encountered an intervening
+        # external deletion, IMMEDIATELY rebuild `turn_ctx` (discarding pre-Step-5 history & memory).
+        if step5_invalidated:
+            rebuilt_ok = self._rebuild_turn_context(
+                turn_ctx,
+                request.history,
+                mem_scope,
+                request_memory_consent=bool(request.memory_consent),
+                reason_warning="stale_history_invalidated_by_deletion_fence",
+            )
+            if not rebuilt_ok:
+                dt_ms = (time.perf_counter() - t_start) * 1000.0
+                return self._make_response(
+                    request,
+                    answer="I couldn't verify a fresh conversation context right now due to concurrent privacy updates. Please try again.",
+                    mode=decision.primary_mode,
+                    routing=routing_summary,
+                    warnings=gate_warnings + list(turn_ctx.warnings),
+                    metrics={
+                        "latency_ms": round(dt_ms, 1),
+                        "retrieval_ms": round(retrieval_ms, 1),
+                        "prompt_tokens": 0,
+                        "eval_tokens": 0,
+                        "extra_calls": 0,
+                        "model": self.model,
+                        "num_ctx": self.config.num_ctx,
+                    },
+                )
+            history = list(turn_ctx.history_snapshot)
+            facts_allowed = turn_ctx.facts_allowed
+            incomplete_del = turn_ctx.incomplete_deletion
+            memory_block = turn_ctx.memory_block
+            has_persistent_mems = bool(turn_ctx.memory_snapshot)
+        else:
+            # Clean local deletion originated by THIS turn on top of its own verified base fence:
+            # scrub this turn's history snapshot and advance its base fence ONLY after scrubbing.
+            if forget_events or gate_res.ephemeral_redaction_tokens:
+                redaction_terms = self._get_forgotten_terms(owner_key)
+                scrubbed_hist, post_forget_red = scrub_history_for_forgotten(history, redaction_terms)
+                if post_forget_red:
+                    gate_warnings.append(f"history_redacted_forgotten_terms:{post_forget_red}")
+                history = scrubbed_hist
+                turn_ctx.history_snapshot = tuple(scrubbed_hist)
+            if clean_advanced_fv is not None and not turn_ctx.owner_tainted:
+                turn_ctx.base_fence_version = clean_advanced_fv
+                turn_ctx.validated_fence_version = clean_advanced_fv
+                turn_ctx.context_generation += 1
+
+            facts_allowed, consent_ver, incomplete_del, mem_snap, memory_block, mem_warns = (
+                self._load_authorized_memory_snapshot(
+                    mem_scope,
+                    user_id=user_id,
+                    profile_id=profile_id,
                     project_id=request.project_id,
                     doc_id=book_hash or "",
-                    require_consent=True,
-                    request_permission=bool(request.memory_consent),
+                    request_memory_consent=bool(request.memory_consent),
                 )
-                has_persistent_mems = bool(mems)
-                memory_block = format_memory_prompt_block(mems)
-            except MemoryConsentError:
-                memory_block = ""
-                has_persistent_mems = False
-        caps = CapabilityRegistry(
-            book_rag=bool(book_hash),
-            book_name=book_name,
-            persistent_memory=has_persistent_mems,
-            deterministic_tools=True,
-        )
-        overrides = extract_correction_overrides(history, raw)
-        user_name = extract_user_name(history, raw)
-
-        system_prompt = build_system_prompt(
-            decision,
-            caps,
-            strict_book=strict_book,
-            memory_block=memory_block,
-            overrides=overrides,
-        )
-        if writing_coach:
-            system_prompt += (
-                "\n\n[Mode: Guided Writing Coach]\n"
-                "Help the user explore and write their own book or story. Ask at most ONE thoughtful open-ended question per reply. "
-                "Preserve their vocabulary, rhythm, and voice — avoid generic literary clichés and never invent memories or events for them."
             )
-        trimmed_history = [] if decision.is_short_social else trim_history_to_budget(history)
+            gate_warnings.extend(mem_warns)
+            turn_ctx.facts_allowed = facts_allowed
+            turn_ctx.consent_version = consent_ver
+            turn_ctx.incomplete_deletion = incomplete_del
+            turn_ctx.memory_snapshot = mem_snap
+            turn_ctx.memory_block = memory_block
+            has_persistent_mems = bool(mem_snap)
+
+        # Truthful write-status note: never let the model claim "I will remember that" when denied,
+        # and accurately distinguish forgetting memory vs deleting original conversation history (P1-04).
+        write_status_note = ""
+        if forget_events:
+            removed_keys = [e["predicate"] for e in forget_events if e.get("removed")]
+            absent_keys = [e["predicate"] for e in forget_events if not e.get("removed")]
+            parts = []
+            if removed_keys:
+                parts.append(f"Removed from saved memory: {', '.join(removed_keys)}.")
+            if absent_keys:
+                parts.append(f"Not found in saved memory: {', '.join(absent_keys)}.")
+            parts.append(
+                "Original conversation history records and unmanaged external backups were NOT deleted."
+            )
+            write_status_note = "\n\n[Memory Gate Status]\n" + " ".join(parts)
+        elif gate_res.has_consent_denial:
+            write_status_note = (
+                "\n\n[Memory Gate Status]\n"
+                "Persistent memory is DISABLED for this session/profile. No fact was permanently saved. "
+                "Do NOT say 'I will remember that' or claim permanent storage; tell the user honestly if relevant."
+            )
+        elif gate_res.clarifications:
+            first_q = gate_res.clarifications[0].clarification_prompt or "Ask the user to clarify before saving."
+            write_status_note = (
+                f"\n\n[Memory Gate Status]\n"
+                f"Ambiguous memory candidate — nothing was saved yet. Clarify briefly: {first_q}"
+            )
+        # ADV-08-01 fix: Whenever Step 5 executed a deletion or redaction (local OR concurrent),
+        # reload `ds_snapshot` and re-render `dialogue_state_block` so a pre-Step-5 stale snapshot
+        # can NEVER leak forgotten text into the outgoing LLM system prompt or trigger a self-inflicted
+        # `version_conflict` on the same turn's commit.
+        if forget_events or gate_res.ephemeral_redaction_tokens or clean_advanced_fv is not None or step5_invalidated:
+            if step5_invalidated:
+                dialogue_state_block = ""
+            else:
+                _refreshed_facts_ok, _refreshed_cv = self.memory.authorize_channel(
+                    mem_scope, "allow_facts", request_permission=bool(request.memory_consent)
+                )
+                ds_snapshot = self.dialogue_state_store.get_state(
+                    user_id=user_id,
+                    profile_id=profile_id,
+                    conversation_id=request.conversation_id,
+                    project_id=request.project_id,
+                    deletion_fence_version=turn_ctx.base_fence_version,
+                    consent_version=int(_refreshed_cv),
+                    active_doc_id=book_hash,
+                )
+                ds_expected_ver = ds_snapshot.state_version
+                ds_expected_fv = turn_ctx.base_fence_version
+                ds_expected_cv = int(_refreshed_cv)
+                ds_proposal = classify_transition(
+                    ds_snapshot,
+                    raw,
+                    route_mode=decision.primary_mode,
+                    is_short_social=decision.is_short_social,
+                    active_doc_id=book_hash,
+                    transition_id=f"tr_{request.conversation_id}_{turn_ctx.turn_id}",
+                )
+                dialogue_state_block = render_dialogue_state_context(
+                    ds_snapshot, is_short_social=decision.is_short_social
+                )
+                _ds_terms = self._get_forgotten_terms(owner_key)
+                if dialogue_state_block and _ds_terms:
+                    _scrubbed_ds, _ = scrub_history_for_forgotten(
+                        [{"role": "system", "content": dialogue_state_block}], _ds_terms
+                    )
+                    dialogue_state_block = _scrubbed_ds[0]["content"]
+
         user_content = build_user_content(
             raw,
             decision,
@@ -882,24 +2014,106 @@ class ConversationalPipeline:
             strict_book=strict_book,
             evidence_status=evidence_status,
         )
-
-        messages: list[dict[str, str]] = [{"role": "system", "content": system_prompt}]
-        messages.extend(trimmed_history)
-        messages.append({"role": "user", "content": user_content})
+        caps, overrides, user_name, messages = self._build_prompt_bundle(
+            turn_ctx,
+            raw=raw,
+            decision=decision,
+            book_hash=book_hash,
+            book_name=book_name,
+            strict_book=strict_book,
+            write_status_note=write_status_note,
+            writing_coach=writing_coach,
+            user_content=user_content,
+            dialogue_state_block=dialogue_state_block,
+        )
 
         num_predict, temperature = self.config.mode_budgets.get(decision.primary_mode, (384, 0.3))
+        if decision.intent_decision is not None:
+            depth = decision.intent_decision.response_depth.value
+            if depth == "BRIEF":
+                num_predict = min(num_predict, 96)
+            elif depth == "DETAILED":
+                num_predict = max(num_predict, 512)
         effective_think, think_warnings = self._resolve_think(request.think, mode=decision.primary_mode)
 
-        # 6. Generate via Ollama
-        answer, truncated, prompt_tok, eval_tok, done_reason, tok_s, call_err = self._call_ollama(
-            messages,
-            decision.primary_mode,
-            num_predict_override=num_predict,
-            temperature_override=temperature,
+        # 6. Guarded model dispatch (Phase 07.4): single privacy boundary for initial call.
+        # Validates `turn_ctx.base_fence_version` against authoritative DB fence regardless of
+        # whether `owner_key` is already tainted or another thread updated `_clean_session_fences`.
+        dispatch_res = self._guarded_dispatch(
+            turn_ctx,
+            caller_history=request.history,
+            mem_scope=mem_scope,
+            request_memory_consent=bool(request.memory_consent),
+            raw=raw,
+            decision=decision,
+            book_hash=book_hash,
+            book_name=book_name,
+            strict_book=strict_book,
+            write_status_note=write_status_note,
+            writing_coach=writing_coach,
+            user_content=user_content,
+            num_predict=num_predict,
+            temperature=temperature,
             think=effective_think,
+            caps=caps,
+            overrides=overrides,
+            user_name=user_name,
+            messages=messages,
+            is_retry=False,
         )
+        caps = dispatch_res["caps"]
+        overrides = dispatch_res["overrides"]
+        user_name = dispatch_res["user_name"]
+        messages = dispatch_res["messages"]
+        answer = dispatch_res["content"]
+        truncated = dispatch_res["truncated"]
+        prompt_tok = dispatch_res["prompt_tok"]
+        eval_tok = dispatch_res["eval_tok"]
+        done_reason = dispatch_res["done_reason"]
+        tok_s = dispatch_res["tok_s"]
+        call_err = dispatch_res["call_err"]
+        any_deleted_in_flight = bool(dispatch_res["deleted_in_flight"])
+        dispatch_aborted = bool(dispatch_res["aborted"])
         extra_calls = 0
         warnings: list[str] = list(ret_warnings) + list(think_warnings)
+        for tw in turn_ctx.warnings:
+            if tw not in gate_warnings:
+                gate_warnings.append(tw)
+
+        if dispatch_aborted:
+            warnings.extend(gate_warnings)
+            dt_ms = (time.perf_counter() - t_start) * 1000.0
+            pages = sorted({int(h["page"]) for h in hits})
+            return self._make_response(
+                request,
+                answer="I couldn't verify a fresh conversation context right now due to concurrent privacy updates. Please try again.",
+                mode=decision.primary_mode,
+                routing=routing_summary,
+                evidence=EvidenceProvenance(
+                    book_hash=book_hash,
+                    book_name=book_name,
+                    retrieval_attempted=retrieval_attempted,
+                    retrieval_used=retrieval_used,
+                    evidence_status=evidence_status,
+                    retrieved_pages=pages,
+                    cited_pages=[],
+                    sources=hits,
+                ),
+                truncated=False,
+                warnings=warnings,
+                metrics={
+                    "latency_ms": round(dt_ms, 1),
+                    "retrieval_ms": round(retrieval_ms, 1),
+                    "prompt_tokens": 0,
+                    "eval_tokens": 0,
+                    "tok_s": 0.0,
+                    "done_reason": done_reason,
+                    "model": self.model,
+                    "num_ctx": self.config.num_ctx,
+                    "think": effective_think,
+                    "extra_calls": 0,
+                },
+            )
         if call_err is not None:
             warnings.append(call_err)
             if call_err.startswith("model_not_found:"):
@@ -970,18 +2184,56 @@ class ConversationalPipeline:
         max_retries = min(MAX_VALIDATOR_RETRIES, MAX_GROUNDING_RETRIES) if strict_book else MAX_VALIDATOR_RETRIES
         if retry_reason and extra_calls < max_retries:
             warnings.append(f"retry:{retry_reason[:40]}")
-            retry_messages = messages + [{"role": "system", "content": retry_reason}]
-            answer2, trunc2, pt2, et2, dr2, ts2, err2 = self._call_ollama(
-                retry_messages,
-                decision.primary_mode,
-                num_predict_override=num_predict,
-                temperature_override=min(0.45, temperature + 0.1),
+            retry_dispatch = self._guarded_dispatch(
+                turn_ctx,
+                caller_history=request.history,
+                mem_scope=mem_scope,
+                request_memory_consent=bool(request.memory_consent),
+                raw=raw,
+                decision=decision,
+                book_hash=book_hash,
+                book_name=book_name,
+                strict_book=strict_book,
+                write_status_note=write_status_note,
+                writing_coach=writing_coach,
+                user_content=user_content,
+                num_predict=num_predict,
+                temperature=min(0.45, temperature + 0.1),
                 think=effective_think,
+                caps=caps,
+                overrides=overrides,
+                user_name=user_name,
+                messages=messages,
+                is_retry=True,
+                retry_reason=retry_reason,
             )
-            extra_calls += 1
+            for tw in turn_ctx.warnings:
+                if tw not in gate_warnings:
+                    gate_warnings.append(tw)
+            caps = retry_dispatch["caps"]
+            overrides = retry_dispatch["overrides"]
+            user_name = retry_dispatch["user_name"]
+            messages = retry_dispatch["messages"]
+            if retry_dispatch["deleted_in_flight"]:
+                any_deleted_in_flight = True
+            answer2 = retry_dispatch["content"]
+            trunc2 = retry_dispatch["truncated"]
+            pt2 = retry_dispatch["prompt_tok"]
+            et2 = retry_dispatch["eval_tok"]
+            dr2 = retry_dispatch["done_reason"]
+            ts2 = retry_dispatch["tok_s"]
+            err2 = retry_dispatch["call_err"]
+            if not retry_dispatch["aborted"]:
+                extra_calls += 1
             prompt_tok += pt2
             eval_tok += et2
-            if err2 is None and answer2:
+            if retry_dispatch["aborted"]:
+                warnings.append("retry_aborted_stale_context")
+                answer = "I couldn't verify a fresh conversation context right now due to concurrent privacy updates. Please try again."
+                claim_report = classify_claim_support(
+                    answer, hits, book_hash=book_hash, strict_book=strict_book
+                )
+            elif err2 is None and answer2:
                 # Revalidate the COMPLETE regenerated response (no silent bypass!)
                 answer2, v_warn2, claim_report2, retry_reason2, is_hard_fail2 = self._validate_candidate_answer(
                     answer2,
@@ -1060,6 +2312,68 @@ class ConversationalPipeline:
                 else "Sorry, I couldn't generate a response right now. Please try again."
             )
 
+        for gw in gate_warnings:
+            if gw not in warnings:
+                warnings.append(gw)
+        # Prevent stale in-flight results from being recorded into `_canonical_turns` if a deletion
+        # occurred while model inference was in flight (or during retry).
+        post_llm_db_fv = self.memory.get_max_deletion_fence(owner_key[0], owner_key[1])
+        post_llm_clean_fv = self._get_clean_fence(owner_key)
+        deleted_in_flight = any_deleted_in_flight or (post_llm_db_fv != turn_ctx.base_fence_version)
+        if post_llm_db_fv > post_llm_clean_fv:
+            self._taint_owner(owner_key)
+        if not forget_events and not deleted_in_flight and turn_ctx.status != "ABORTED":
+            self._record_canonical_turn(
+                user_id,
+                profile_id,
+                request.project_id,
+                book_hash or "",
+                request.conversation_id,
+                raw,
+                answer,
+            )
+
+        # Phase 08: Commit dialogue-state transition ONLY after response & fence validation.
+        # Failed, cancelled, aborted, or fence-stale turns never advance task state to COMPLETED.
+        ds_commit_status = "skipped_stale_or_aborted"
+        ds_final = ds_snapshot
+        if not deleted_in_flight and turn_ctx.status != "ABORTED" and call_err is None:
+            _post_facts_ok, _post_cv = self.memory.authorize_channel(
+                mem_scope, "allow_facts", request_permission=bool(request.memory_consent)
+            )
+            if ds_proposal.transition == TransitionType.COMPLETE_TASK and truncated:
+                ds_proposal.answer_completion = AnswerCompletionState.INCOMPLETE
+            elif truncated:
+                ds_proposal.answer_completion = AnswerCompletionState.INCOMPLETE
+            elif ds_proposal.answer_completion is None:
+                ds_proposal.answer_completion = AnswerCompletionState.COMPLETE
+            ds_proposal.previous_assistant_action = (
+                "asked_clarification"
+                if ds_proposal.transition == TransitionType.ASK_CLARIFICATION
+                else ("answered_" + decision.primary_mode)
+            )
+            if "?" in answer[-120:] and not decision.is_short_social:
+                ds_proposal.pending_question = answer[-120:].strip()
+            # If Step 5 cleaned/advanced this turn's fence locally, align expected fence.
+            _eff_expected_fv = ds_expected_fv if not clean_advanced_fv else turn_ctx.base_fence_version
+            _eff_expected_cv = ds_expected_cv
+            tr_res = self.dialogue_state_store.commit_transition(
+                ds_proposal,
+                user_id=user_id,
+                profile_id=profile_id,
+                conversation_id=request.conversation_id,
+                project_id=request.project_id,
+                expected_state_version=ds_expected_ver,
+                expected_deletion_fence=_eff_expected_fv,
+                expected_consent_version=_eff_expected_cv,
+                live_deletion_fence=post_llm_db_fv,
+                live_consent_version=int(_post_cv),
+            )
+            ds_commit_status = tr_res.status
+            ds_final = tr_res.state
+            if not tr_res.ok and tr_res.status not in ("duplicate_noop",):
+                warnings.append(f"dialogue_state_commit:{tr_res.status}")
+
         dt_ms = (time.perf_counter() - t_start) * 1000.0
         return self._make_response(
             request,
@@ -1091,6 +2405,22 @@ class ConversationalPipeline:
                 "num_ctx": self.config.num_ctx,
                 "think": effective_think,
                 "extra_calls": extra_calls,
+                "memory_events": _sanitize_memory_events(gate_res.executed),
+                "memory_temp_count": len(gate_res.temporary_items),
+                "memory_clarifications": len(gate_res.clarifications),
+                "memory_llm_called": gate_res.llm_called,
+                "dialogue_state": {
+                    "lifecycle": ds_final.lifecycle.value,
+                    "state_version": ds_final.state_version,
+                    "session_generation": ds_final.session_generation,
+                    "last_transition": ds_final.last_transition,
+                    "transition_status": ds_commit_status,
+                    "active_task_status": ds_final.active_task.status.value if ds_final.active_task else None,
+                    "paused_topic_count": len(ds_final.paused_topics),
+                    "paused_task_count": len(ds_final.paused_tasks),
+                    "correction_version": ds_final.correction_version,
+                    "answer_completion": ds_final.answer_completion.value,
+                },
             },
         )
 

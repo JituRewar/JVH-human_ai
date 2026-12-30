@@ -20,21 +20,28 @@ import json
 import math
 import re
 import sqlite3
+import unicodedata
 import uuid
 from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .config import CONTEXT_TOKEN_BUDGET, CONVERSATIONS_DIR, MEMORY_DB_PATH
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 VALID_FACT_STATUSES = frozenset({"approved", "pending", "superseded", "invalidated"})
 VALID_ROLES = frozenset({"user", "assistant", "system"})
+VALID_CONSENT_CHANNELS = frozenset({"allow_facts", "allow_checkpoints", "allow_messages"})
 
 # Reject empty, whitespace-only, or placeholder identities; never silently fall back to a shared default user.
 _DISALLOWED_PLACEHOLDERS = frozenset({"", "none", "null", "default"})
+
+
+def _has_invisible_control(value: str) -> bool:
+    return any(unicodedata.category(ch) in {"Cf", "Cc"} for ch in value)
 
 
 def generate_ephemeral_identity(prefix: str = "anon") -> tuple[str, str, str]:
@@ -111,14 +118,17 @@ class MemoryScope:
     doc_id: str = ""
 
     def validate(self, *, require_conversation: bool = False) -> None:
-        uid = (self.user_id or "").strip()
-        pid = (self.profile_id or "").strip()
-        cid = (self.conversation_id or "").strip()
-        if uid.lower() in _DISALLOWED_PLACEHOLDERS:
+        raw_uid = self.user_id or ""
+        raw_pid = self.profile_id or ""
+        raw_cid = self.conversation_id or ""
+        uid = raw_uid.strip()
+        pid = raw_pid.strip()
+        cid = raw_cid.strip()
+        if uid.lower() in _DISALLOWED_PLACEHOLDERS or _has_invisible_control(raw_uid):
             raise MemoryIdentityError("Explicit non-empty user_id is required.")
-        if pid.lower() in _DISALLOWED_PLACEHOLDERS:
+        if pid.lower() in _DISALLOWED_PLACEHOLDERS or _has_invisible_control(raw_pid):
             raise MemoryIdentityError("Explicit non-empty profile_id is required.")
-        if require_conversation and cid.lower() in _DISALLOWED_PLACEHOLDERS:
+        if require_conversation and (cid.lower() in _DISALLOWED_PLACEHOLDERS or _has_invisible_control(raw_cid)):
             raise MemoryIdentityError("Explicit non-empty conversation_id is required.")
 
     def normalized(self) -> "MemoryScope":
@@ -219,6 +229,136 @@ class MemoryResult:
     data: Any = None
     error: str | None = None
     warnings: tuple[str, ...] = ()
+
+
+# ---------------------------------------------------------------------------
+# Phase 07: Typed Deletion Scopes, Outcomes, Audit & Retention Contracts
+# ---------------------------------------------------------------------------
+
+
+class DeletionScope(str, Enum):
+    """Explicit authorized deletion scopes (never expanded beyond user request)."""
+
+    FACT = "fact"
+    FACT_GROUP = "fact_group"
+    ALL_MEMORIES = "all_memories"
+    CONVERSATION = "conversation"
+    CONVERSATION_HISTORY = "conversation_history"
+    PROJECT_MEMORY = "project_memory"
+    DOCUMENT_STATE = "document_state"
+    DISABLE_MEMORY = "disable_memory"
+    SESSION_CONTEXT = "session_context"
+
+
+class DeletionStatus(str, Enum):
+    """Structured truthful deletion outcomes."""
+
+    DELETED = "DELETED"
+    ALREADY_ABSENT = "ALREADY_ABSENT"
+    PARTIAL = "PARTIAL"
+    PENDING = "PENDING"
+    DENIED = "DENIED"
+    FAILED = "FAILED"
+
+
+BROAD_DELETION_SCOPES = frozenset({
+    DeletionScope.ALL_MEMORIES,
+    DeletionScope.CONVERSATION_HISTORY,
+    DeletionScope.PROJECT_MEMORY,
+})
+
+
+@dataclass(frozen=True)
+class DeletionRequest:
+    """Typed, authorized deletion request contract."""
+
+    user_id: str
+    profile_id: str
+    scope: DeletionScope
+    op_id: str = field(default_factory=lambda: f"del_{uuid.uuid4().hex[:16]}")
+    target_keys: tuple[str, ...] = ()
+    conversation_id: str = ""
+    project_id: str = ""
+    doc_id: str = ""
+    confirmed: bool = False
+    authenticated_user_id: str | None = None
+    actor_is_authorized: bool = True
+
+    def validate_identity(self) -> None:
+        raw_uid = self.user_id or ""
+        raw_pid = self.profile_id or ""
+        if raw_uid.strip().lower() in _DISALLOWED_PLACEHOLDERS or _has_invisible_control(raw_uid):
+            raise MemoryIdentityError("Explicit non-empty user_id is required for deletion.")
+        if raw_pid.strip().lower() in _DISALLOWED_PLACEHOLDERS or _has_invisible_control(raw_pid):
+            raise MemoryIdentityError("Explicit non-empty profile_id is required for deletion.")
+
+
+@dataclass(frozen=True)
+class DeletionResult:
+    """Structured, truthful deletion result contract.
+
+    Note: `ephemeral_redaction_tokens` exist purely in memory for the current
+    process/session to redact active prompt history echoes and are NEVER written
+    to SQLite, audit logs, or disk.
+    """
+
+    ok: bool
+    status: DeletionStatus
+    op_id: str
+    scope: DeletionScope
+    affected_counts: dict[str, int] = field(default_factory=dict)
+    fence_version: int = 0
+    pre_fence_version: int | None = None
+    committed: bool = False
+    retained_notice: str = ""
+    pending_cleanup: tuple[str, ...] = ()
+    error_class: str = ""
+    warnings: tuple[str, ...] = ()
+    ephemeral_redaction_tokens: tuple[str, ...] = ()
+
+    @property
+    def total_deleted(self) -> int:
+        return sum(int(v) for v in self.affected_counts.values())
+
+
+@dataclass(frozen=True)
+class RetentionPolicy:
+    """Per-(user_id, profile_id) retention durations in days (`None` = keep until deleted)."""
+
+    user_id: str
+    profile_id: str
+    fact_ttl_days: int | None = None
+    message_ttl_days: int | None = None
+    checkpoint_ttl_days: int | None = None
+    episode_ttl_days: int | None = None
+    updated_at: str = ""
+
+
+# Derived deletion participant contract for future FTS / vector / summary modules:
+# Callable(DeletionRequest, tuple[str, ...]) -> None (raises on failure to trigger PARTIAL status).
+DerivedDeletionHandler = Callable[[DeletionRequest, tuple[str, ...]], None]
+
+
+def _default_retained_notice(scope: DeletionScope) -> str:
+    if scope in (DeletionScope.FACT, DeletionScope.FACT_GROUP, DeletionScope.ALL_MEMORIES):
+        return (
+            "Original conversation history records and any unmanaged external backups "
+            "are not deleted by this memory-forget operation."
+        )
+    if scope == DeletionScope.CONVERSATION:
+        return (
+            "Saved personal facts from outside this conversation and any unmanaged external "
+            "backups are not deleted."
+        )
+    if scope == DeletionScope.CONVERSATION_HISTORY:
+        return "Saved personal facts and any unmanaged external backups are not deleted."
+    if scope == DeletionScope.PROJECT_MEMORY:
+        return "Global profile memories outside this project and unmanaged backups are not deleted."
+    if scope == DeletionScope.DOCUMENT_STATE:
+        return "Memories and conversations outside this document scope and unmanaged backups are not deleted."
+    if scope == DeletionScope.DISABLE_MEMORY:
+        return "Persistent memory was disabled; existing saved records were NOT deleted."
+    return "Temporary session context cleared; persistent records were not modified."
 
 
 # ---------------------------------------------------------------------------
@@ -365,6 +505,64 @@ _SCHEMA_V3_STATEMENTS = (
         FOREIGN KEY (user_id, profile_id) REFERENCES users_profiles(user_id, profile_id) ON DELETE CASCADE
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS deletion_fences (
+        user_id TEXT NOT NULL,
+        profile_id TEXT NOT NULL,
+        fence_key TEXT NOT NULL,
+        fence_version INTEGER NOT NULL DEFAULT 0,
+        last_op_id TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, profile_id, fence_key)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS privacy_audit_log (
+        audit_id TEXT PRIMARY KEY,
+        op_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        profile_id TEXT NOT NULL,
+        deletion_scope TEXT NOT NULL,
+        scope_ref TEXT NOT NULL DEFAULT '',
+        operation_type TEXT NOT NULL,
+        status TEXT NOT NULL,
+        affected_counts_json TEXT NOT NULL DEFAULT '{}',
+        error_class TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_privacy_audit_owner
+        ON privacy_audit_log(user_id, profile_id, created_at)
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS retention_policies (
+        user_id TEXT NOT NULL,
+        profile_id TEXT NOT NULL,
+        fact_ttl_days INTEGER NULL CHECK (fact_ttl_days IS NULL OR fact_ttl_days >= 0),
+        message_ttl_days INTEGER NULL CHECK (message_ttl_days IS NULL OR message_ttl_days >= 0),
+        checkpoint_ttl_days INTEGER NULL CHECK (checkpoint_ttl_days IS NULL OR checkpoint_ttl_days >= 0),
+        episode_ttl_days INTEGER NULL CHECK (episode_ttl_days IS NULL OR episode_ttl_days >= 0),
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, profile_id),
+        FOREIGN KEY (user_id, profile_id) REFERENCES users_profiles(user_id, profile_id) ON DELETE CASCADE
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS deletion_jobs (
+        op_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        profile_id TEXT NOT NULL,
+        deletion_scope TEXT NOT NULL,
+        status TEXT NOT NULL,
+        pending_steps_json TEXT NOT NULL DEFAULT '[]',
+        completed_steps_json TEXT NOT NULL DEFAULT '[]',
+        failed_steps_json TEXT NOT NULL DEFAULT '[]',
+        request_fingerprint TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, profile_id, op_id)
+    )
+    """,
 )
 
 
@@ -437,15 +635,20 @@ class MemoryStore:
     def __init__(self, db_path: Path = MEMORY_DB_PATH, *, auto_migrate: bool = False) -> None:
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._derived_handlers: dict[str, DerivedDeletionHandler] = {}
         self._init_db(auto_migrate=auto_migrate)
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self.db_path), timeout=5.0)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA busy_timeout = 5000")
-        conn.execute("PRAGMA synchronous = NORMAL")
-        return conn
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys = ON")
+            conn.execute("PRAGMA busy_timeout = 5000")
+            conn.execute("PRAGMA synchronous = NORMAL")
+            return conn
+        except Exception:
+            conn.close()
+            raise
 
     def get_schema_version(self) -> int:
         with closing(self._connect()) as conn:
@@ -505,6 +708,18 @@ class MemoryStore:
 
                 for stmt in _SCHEMA_V3_STATEMENTS:
                     conn.execute(stmt)
+
+                # Phase 07.1 additive columns for existing v4 temp DBs (never touches real v2 DBs).
+                dj_cols = {
+                    r["name"] for r in conn.execute("PRAGMA table_info(deletion_jobs)").fetchall()
+                }
+                for col_name, col_def in (
+                    ("completed_steps_json", "TEXT NOT NULL DEFAULT '[]'"),
+                    ("failed_steps_json", "TEXT NOT NULL DEFAULT '[]'"),
+                    ("request_fingerprint", "TEXT NOT NULL DEFAULT ''"),
+                ):
+                    if col_name not in dj_cols:
+                        conn.execute(f"ALTER TABLE deletion_jobs ADD COLUMN {col_name} {col_def}")
 
                 # Upgrade v1 legacy `memories` -> preserve intact and import rows as `status='pending'` (never auto-approved).
                 if current_version == 1 and "memories" in tables:
@@ -594,7 +809,7 @@ class MemoryStore:
                     """,
                     (
                         SCHEMA_VERSION,
-                        "Phase 05.1 schema: partial active unique index, Phase 06 metadata, scoped checkpoints & op-scoped idempotency",
+                        "Phase 07 schema: deletion fences, PII-free privacy audit log, retention policies & recoverable deletion jobs",
                         now,
                     ),
                 )
@@ -719,6 +934,10 @@ class MemoryStore:
         *,
         request_permission: bool = True,
     ) -> int:
+        if channel not in VALID_CONSENT_CHANNELS:
+            raise ValueError(
+                f"Invalid consent channel '{channel}'. Expected one of {sorted(VALID_CONSENT_CHANNELS)}."
+            )
         if not request_permission:
             raise MemoryConsentError(
                 f"Request did not authorize persistent memory channel '{channel}'."
@@ -797,6 +1016,10 @@ class MemoryStore:
         request_permission: bool,
     ) -> tuple[bool, int]:
         """Centralized fail-closed authorization check (valid identity AND DB consent AND request permission)."""
+        if channel not in VALID_CONSENT_CHANNELS:
+            raise ValueError(
+                f"Invalid consent channel '{channel}'. Expected one of {sorted(VALID_CONSENT_CHANNELS)}."
+            )
         scope.validate()
         sc = scope.normalized()
         if not request_permission:
@@ -832,6 +1055,8 @@ class MemoryStore:
         expired_at: str | None = None,
         superseded_by_fact_id: int | None = None,
         op_id: str | None = None,
+        expected_consent_version: int | None = None,
+        expected_fence_version: int | None = None,
         require_consent: bool = True,
         request_permission: bool = True,
     ) -> MemoryResult:
@@ -851,6 +1076,7 @@ class MemoryStore:
         payload_hash = _hash_payload({
             "key": k, "value": v, "status": status, "subject": subject,
             "confidence": float(confidence), "valid_at": valid_at, "invalid_at": invalid_at,
+            "expired_at": expired_at, "superseded_by_fact_id": superseded_by_fact_id,
         })
 
         with closing(self._connect()) as conn:
@@ -861,6 +1087,11 @@ class MemoryStore:
                     consent_ver = self._require_consent(
                         conn, sc, "allow_facts", request_permission=request_permission
                     )
+                    if expected_consent_version is not None and consent_ver != expected_consent_version:
+                        raise MemoryConsentError(
+                            f"Stale consent version ({expected_consent_version} != {consent_ver}); write aborted."
+                        )
+                self._check_deletion_fence(conn, sc, expected_fence_version, key=k)
                 self._ensure_profile(conn, sc.user_id, sc.profile_id, now)
 
                 if op_id:
@@ -928,6 +1159,231 @@ class MemoryStore:
                     )
                 conn.commit()
                 return MemoryResult(ok=True, status="written", data=result_data)
+            except Exception:
+                conn.rollback()
+                raise
+
+    def supersede_fact(
+        self,
+        scope: MemoryScope,
+        key: str,
+        new_value: str,
+        *,
+        provenance: MemoryProvenance | None = None,
+        subject: str = "user",
+        confidence: float = 1.0,
+        valid_at: str | None = None,
+        op_id: str | None = None,
+        expected_consent_version: int | None = None,
+        expected_fence_version: int | None = None,
+        require_consent: bool = True,
+        request_permission: bool = True,
+    ) -> MemoryResult:
+        """Atomically supersede the active approved fact for `(scope, key)` with `new_value`.
+
+        Marks the old approved row `status='superseded', invalid_at=now, superseded_by_fact_id=new_id`
+        so historical provenance is preserved while current retrieval only sees the new approved row.
+        If no approved row currently exists, inserts cleanly as a new approved row (`version=1`).
+        """
+        scope.validate()
+        sc = scope.normalized()
+        k = (key or "").strip().lower()
+        v = (new_value or "").strip()
+        if not k or not v:
+            return MemoryResult(ok=False, status="ignored_empty", error="Key and value must be non-empty.")
+        if not (0.0 <= float(confidence) <= 1.0):
+            return MemoryResult(ok=False, status="invalid_confidence", error="Confidence must be between 0.0 and 1.0.")
+        prov = provenance or MemoryProvenance()
+        now = _utc_now()
+        target_scope = f"{sc.project_id}|{sc.doc_id}|{k}"
+        payload_hash = _hash_payload({
+            "key": k, "new_value": v, "subject": subject,
+            "confidence": float(confidence), "valid_at": valid_at,
+        })
+
+        with closing(self._connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                consent_ver = 1
+                if require_consent:
+                    consent_ver = self._require_consent(
+                        conn, sc, "allow_facts", request_permission=request_permission
+                    )
+                    if expected_consent_version is not None and consent_ver != expected_consent_version:
+                        raise MemoryConsentError(
+                            f"Stale consent version ({expected_consent_version} != {consent_ver}); write aborted."
+                        )
+                self._check_deletion_fence(conn, sc, expected_fence_version, key=k)
+                self._ensure_profile(conn, sc.user_id, sc.profile_id, now)
+
+                if op_id:
+                    replayed = self._check_idempotency(
+                        conn, sc, "supersede_fact", op_id, target_scope, payload_hash
+                    )
+                    if replayed is not None:
+                        conn.rollback()
+                        return replayed
+
+                existing = conn.execute(
+                    """
+                    SELECT fact_id, value, version FROM memory_facts
+                    WHERE user_id = ? AND profile_id = ? AND project_id = ? AND doc_id = ?
+                      AND key = ? AND status = 'approved'
+                    """,
+                    (sc.user_id, sc.profile_id, sc.project_id, sc.doc_id, k),
+                ).fetchone()
+
+                old_fact_id: int | None = None
+                old_value: str | None = None
+                new_ver = 1
+                if existing:
+                    old_fact_id = int(existing["fact_id"])
+                    old_value = str(existing["value"])
+                    # Idempotent no-op if value is already identical
+                    if old_value.strip().lower() == v.lower():
+                        result_data = {
+                            "fact_id": old_fact_id, "key": k, "status": "approved",
+                            "version": int(existing["version"]), "superseded_fact_id": None,
+                        }
+                        if op_id:
+                            self._record_idempotency(
+                                conn, sc, "supersede_fact", op_id, target_scope, payload_hash, result_data, now
+                            )
+                        conn.commit()
+                        return MemoryResult(ok=True, status="unchanged", data=result_data)
+
+                    new_ver = int(existing["version"]) + 1
+                    # Mark old row superseded FIRST so the partial unique index WHERE status='approved' permits insert.
+                    conn.execute(
+                        """
+                        UPDATE memory_facts
+                        SET status = 'superseded', invalid_at = ?, updated_at = ?
+                        WHERE fact_id = ?
+                        """,
+                        (now, now, old_fact_id),
+                    )
+
+                cur = conn.execute(
+                    """
+                    INSERT INTO memory_facts
+                        (user_id, profile_id, project_id, doc_id, key, value, subject, confidence,
+                         status, version, superseded_by_fact_id, consent_version, valid_at, invalid_at,
+                         expired_at, source_type, source_role, source_message_id, source_conversation_id,
+                         created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?, NULL, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        sc.user_id, sc.profile_id, sc.project_id, sc.doc_id, k, v, subject, float(confidence),
+                        new_ver, consent_ver, valid_at or now,
+                        prov.source_type, prov.source_role, prov.source_message_id,
+                        prov.source_conversation_id or sc.conversation_id, now, now,
+                    ),
+                )
+                new_fact_id = int(cur.lastrowid)
+
+                if old_fact_id is not None:
+                    conn.execute(
+                        "UPDATE memory_facts SET superseded_by_fact_id = ? WHERE fact_id = ?",
+                        (new_fact_id, old_fact_id),
+                    )
+
+                result_data = {
+                    "fact_id": new_fact_id,
+                    "key": k,
+                    "status": "approved",
+                    "version": new_ver,
+                    "superseded_fact_id": old_fact_id,
+                    "old_value": old_value,
+                }
+                if op_id:
+                    self._record_idempotency(
+                        conn, sc, "supersede_fact", op_id, target_scope, payload_hash, result_data, now
+                    )
+                conn.commit()
+                return MemoryResult(
+                    ok=True,
+                    status="superseded" if old_fact_id is not None else "written",
+                    data=result_data,
+                )
+            except Exception:
+                conn.rollback()
+                raise
+
+    def invalidate_fact(
+        self,
+        scope: MemoryScope,
+        key: str,
+        *,
+        expected_value: str | None = None,
+        op_id: str | None = None,
+        expected_consent_version: int | None = None,
+        expected_fence_version: int | None = None,
+        require_consent: bool = True,
+        request_permission: bool = True,
+    ) -> MemoryResult:
+        """Mark the active approved fact for `(scope, key)` as `invalidated` (excluded from current retrieval)."""
+        scope.validate()
+        sc = scope.normalized()
+        k = (key or "").strip().lower()
+        if not k:
+            return MemoryResult(ok=False, status="ignored_empty", error="Key must be non-empty.")
+        now = _utc_now()
+        target_scope = f"{sc.project_id}|{sc.doc_id}|{k}"
+        payload_hash = _hash_payload({"key": k, "expected_value": expected_value})
+
+        with closing(self._connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                if require_consent:
+                    consent_ver = self._require_consent(
+                        conn, sc, "allow_facts", request_permission=request_permission
+                    )
+                    if expected_consent_version is not None and consent_ver != expected_consent_version:
+                        raise MemoryConsentError(
+                            f"Stale consent version ({expected_consent_version} != {consent_ver}); write aborted."
+                        )
+                self._check_deletion_fence(conn, sc, expected_fence_version, key=k)
+                self._ensure_profile(conn, sc.user_id, sc.profile_id, now)
+
+                if op_id:
+                    replayed = self._check_idempotency(
+                        conn, sc, "invalidate_fact", op_id, target_scope, payload_hash
+                    )
+                    if replayed is not None:
+                        conn.rollback()
+                        return replayed
+
+                if expected_value:
+                    cur = conn.execute(
+                        """
+                        UPDATE memory_facts
+                        SET status = 'invalidated', invalid_at = ?, updated_at = ?
+                        WHERE user_id = ? AND profile_id = ? AND project_id = ? AND doc_id = ?
+                          AND key = ? AND status = 'approved' AND LOWER(value) = LOWER(?)
+                        """,
+                        (now, now, sc.user_id, sc.profile_id, sc.project_id, sc.doc_id, k, expected_value.strip()),
+                    )
+                else:
+                    cur = conn.execute(
+                        """
+                        UPDATE memory_facts
+                        SET status = 'invalidated', invalid_at = ?, updated_at = ?
+                        WHERE user_id = ? AND profile_id = ? AND project_id = ? AND doc_id = ?
+                          AND key = ? AND status = 'approved'
+                        """,
+                        (now, now, sc.user_id, sc.profile_id, sc.project_id, sc.doc_id, k),
+                    )
+                result_data = {"key": k, "invalidated_count": int(cur.rowcount)}
+                if op_id:
+                    self._record_idempotency(
+                        conn, sc, "invalidate_fact", op_id, target_scope, payload_hash, result_data, now
+                    )
+                conn.commit()
+                return MemoryResult(
+                    ok=True,
+                    status="invalidated" if cur.rowcount > 0 else "not_found",
+                    data=result_data,
+                )
             except Exception:
                 conn.rollback()
                 raise
@@ -1021,6 +1477,7 @@ class MemoryStore:
         state_data: dict[str, Any],
         *,
         expected_version: int | None = None,
+        expected_fence_version: int | None = None,
         op_id: str | None = None,
         require_consent: bool = True,
         request_permission: bool = True,
@@ -1043,6 +1500,7 @@ class MemoryStore:
                     consent_ver = self._require_consent(
                         conn, sc, "allow_checkpoints", request_permission=request_permission
                     )
+                self._check_deletion_fence(conn, sc, expected_fence_version, conversation_id=sc.conversation_id)
                 self._ensure_profile(conn, sc.user_id, sc.profile_id, now)
 
                 if op_id:
@@ -1207,6 +1665,7 @@ class MemoryStore:
         message_id: str | None = None,
         metadata: dict[str, Any] | None = None,
         require_consent: bool = True,
+        request_permission: bool = True,
     ) -> MemoryResult:
         scope.validate(require_conversation=True)
         sc = scope.normalized()
@@ -1219,7 +1678,9 @@ class MemoryStore:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 if require_consent:
-                    self._require_consent(conn, sc, "allow_messages")
+                    self._require_consent(
+                        conn, sc, "allow_messages", request_permission=request_permission
+                    )
                 self._ensure_profile(conn, sc.user_id, sc.profile_id, now)
                 conn.execute(
                     """
@@ -1240,12 +1701,15 @@ class MemoryStore:
         scope: MemoryScope,
         *,
         require_consent: bool = True,
+        request_permission: bool = True,
     ) -> list[dict[str, Any]]:
         scope.validate(require_conversation=True)
         sc = scope.normalized()
         with closing(self._connect()) as conn:
             if require_consent:
-                self._require_consent(conn, sc, "allow_messages")
+                self._require_consent(
+                    conn, sc, "allow_messages", request_permission=request_permission
+                )
             rows = conn.execute(
                 """
                 SELECT message_id, role, content, position, metadata_json, created_at
@@ -1266,6 +1730,1191 @@ class MemoryStore:
             }
             for r in rows
         ]
+
+    # ------------------------------------------------------------------
+    # Phase 07: Deletion Fencing, Privacy-Preserving Audit & Retention
+    # ------------------------------------------------------------------
+
+    def register_derived_deletion_handler(self, name: str, handler: DerivedDeletionHandler) -> None:
+        """Register a derived-index/cache deletion participant for future modules (FTS/vector/summaries)."""
+        clean = (name or "").strip()
+        if not clean:
+            raise ValueError("Derived deletion handler name must be non-empty.")
+        self._derived_handlers[clean] = handler
+
+    def _fence_keys_for_scope(
+        self,
+        sc: MemoryScope,
+        *,
+        key: str = "",
+        conversation_id: str = "",
+    ) -> list[str]:
+        keys = ["ALL_FACTS"]
+        if sc.project_id:
+            keys.append(f"PROJECT:{sc.project_id}")
+        if sc.doc_id:
+            keys.append(f"DOC:{sc.doc_id}")
+        if key:
+            keys.append(f"KEY:{key.strip().lower()}")
+        if conversation_id:
+            keys.append(f"CONV:{conversation_id.strip()}")
+        return keys
+
+    def _current_fence_version(
+        self,
+        conn: sqlite3.Connection,
+        sc: MemoryScope,
+        *,
+        key: str = "",
+        conversation_id: str = "",
+    ) -> int:
+        fkeys = self._fence_keys_for_scope(sc, key=key, conversation_id=conversation_id)
+        ph = ", ".join("?" for _ in fkeys)
+        row = conn.execute(
+            f"""
+            SELECT COALESCE(MAX(fence_version), 0) AS fv
+            FROM deletion_fences
+            WHERE user_id = ? AND profile_id = ? AND fence_key IN ({ph})
+            """,
+            [sc.user_id, sc.profile_id, *fkeys],
+        ).fetchone()
+        return int(row["fv"] or 0) if row else 0
+
+    def _check_deletion_fence(
+        self,
+        conn: sqlite3.Connection,
+        sc: MemoryScope,
+        expected_fence_version: int | None,
+        *,
+        key: str = "",
+        conversation_id: str = "",
+    ) -> None:
+        if expected_fence_version is None:
+            return
+        cur_fv = self._current_fence_version(conn, sc, key=key, conversation_id=conversation_id)
+        if cur_fv > expected_fence_version:
+            raise MemoryVersionConflictError(
+                f"Stale write blocked by deletion fence ({expected_fence_version} < {cur_fv}); "
+                "information was deleted after this operation started."
+            )
+
+    def _bump_fence(
+        self,
+        conn: sqlite3.Connection,
+        user_id: str,
+        profile_id: str,
+        fence_key: str,
+        op_id: str,
+        now: str,
+    ) -> int:
+        row = conn.execute(
+            """
+            SELECT COALESCE(MAX(fence_version), 0) AS max_fv
+            FROM deletion_fences WHERE user_id = ? AND profile_id = ?
+            """,
+            (user_id, profile_id),
+        ).fetchone()
+        next_fv = int(row["max_fv"] or 0) + 1
+        conn.execute(
+            """
+            INSERT INTO deletion_fences (user_id, profile_id, fence_key, fence_version, last_op_id, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id, profile_id, fence_key)
+            DO UPDATE SET fence_version = excluded.fence_version,
+                          last_op_id = excluded.last_op_id,
+                          updated_at = excluded.updated_at
+            """,
+            (user_id, profile_id, fence_key, next_fv, op_id, now),
+        )
+        return next_fv
+
+    def get_deletion_fence(
+        self,
+        scope: MemoryScope,
+        *,
+        key: str = "",
+        conversation_id: str = "",
+    ) -> int:
+        """Read current monotonic deletion fence version for optimistic write/extraction fencing."""
+        scope.validate()
+        sc = scope.normalized()
+        with closing(self._connect()) as conn:
+            return self._current_fence_version(
+                conn, sc, key=key, conversation_id=conversation_id or sc.conversation_id
+            )
+
+    def get_max_deletion_fence(self, user_id: str, profile_id: str) -> int:
+        """Read max monotonic deletion fence version across all keys for `(user_id, profile_id)`.
+
+        Used by the pipeline for restart-safe conservative invalidation of unverifiable
+        caller-supplied conversation history without persisting deleted plaintext tombstones.
+        """
+        sc = MemoryScope(user_id=user_id, profile_id=profile_id)
+        sc.validate()
+        n = sc.normalized()
+        with closing(self._connect()) as conn:
+            row = conn.execute(
+                """
+                SELECT COALESCE(MAX(fence_version), 0) AS max_fv
+                FROM deletion_fences WHERE user_id = ? AND profile_id = ?
+                """,
+                (n.user_id, n.profile_id),
+            ).fetchone()
+        return int(row["max_fv"] or 0) if row else 0
+
+    def has_incomplete_deletion(self, user_id: str, profile_id: str) -> bool:
+        """Return True if any deletion job for `(user_id, profile_id)` is still PENDING or PARTIAL."""
+        sc = MemoryScope(user_id=user_id, profile_id=profile_id)
+        sc.validate()
+        n = sc.normalized()
+        with closing(self._connect()) as conn:
+            row = conn.execute(
+                """
+                SELECT 1 FROM deletion_jobs
+                WHERE user_id = ? AND profile_id = ? AND status IN ('PENDING', 'PARTIAL')
+                LIMIT 1
+                """,
+                (n.user_id, n.profile_id),
+            ).fetchone()
+        return row is not None
+
+    @staticmethod
+    def _deletion_request_fingerprint(
+        uid: str,
+        pid: str,
+        scope: DeletionScope,
+        proj: str,
+        doc: str,
+        conv: str,
+        clean_keys: tuple[str, ...],
+    ) -> str:
+        """Opaque SHA-256 fingerprint of deletion request scope/keys (zero deleted plaintext)."""
+        payload = json.dumps(
+            {
+                "u": uid,
+                "p": pid,
+                "s": scope.value,
+                "proj": proj,
+                "doc": doc,
+                "conv": conv,
+                "k": list(clean_keys),
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:32]
+
+    @staticmethod
+    def _high_specificity_tokens(tokens: set[str]) -> list[str]:
+        """Return identifier-like or long non-space tokens safe for word-boundary prose matching.
+
+        Never returns short/common words like 'no', 'yes', 'it', 'go' so collateral deletion stays 0.
+        """
+        return [
+            t.strip()
+            for t in tokens
+            if t and (
+                (len(t.strip()) >= 8 and " " not in t.strip())
+                or (len(t.strip()) >= 6 and any(ch.isdigit() or ch == "_" for ch in t))
+            )
+        ]
+
+    @classmethod
+    def _contains_high_specificity_token(cls, text: str, tokens: set[str]) -> bool:
+        if not text or not tokens:
+            return False
+        high_spec = cls._high_specificity_tokens(tokens)
+        for tok in high_spec:
+            if re.search(rf"(?i)(?<![A-Za-z0-9_]){re.escape(tok)}(?![A-Za-z0-9_])", text):
+                return True
+        return False
+
+    @classmethod
+    def _checkpoint_matches_deletion(
+        cls,
+        state_json: str,
+        clean_keys: tuple[str, ...],
+        deleted_fact_ids: set[int],
+        ephemeral_tokens: set[str],
+    ) -> bool:
+        """Structured + high-specificity provenance matcher for checkpoints.
+
+        Matches:
+        1. Explicit fact ID dependency (`fact_ids`, `source_fact_ids`, `dependent_fact_ids`).
+        2. Exact field key match (`k` or `last_<k>` / `mentioned_<k>` / `<k>_value`) whose value matches a deleted token.
+        3. Exact leaf string equality for specific tokens (`len >= 6`, never short common words).
+        4. Word-boundary match for high-specificity sentinel/identifier tokens embedded in prose (NOVEL-03).
+        """
+        if not state_json:
+            return False
+        try:
+            obj = json.loads(state_json)
+        except Exception:
+            return False
+        if not isinstance(obj, dict):
+            return False
+        key_set = {k.lower() for k in clean_keys}
+        lower_toks = {t.strip().lower() for t in ephemeral_tokens if t and t.strip()}
+        specific_toks = {t for t in lower_toks if len(t) >= 6}
+
+        def _walk(node: Any, parent_key: str = "") -> bool:
+            if isinstance(node, dict):
+                for raw_k, val in node.items():
+                    kl = str(raw_k).strip().lower()
+                    # Explicit fact-id dependency list
+                    if kl in ("fact_ids", "source_fact_ids", "dependent_fact_ids") and isinstance(val, list):
+                        if any(int(x) in deleted_fact_ids for x in val if isinstance(x, int)):
+                            return True
+                    # Explicit deleted-key dependency match
+                    is_key_match = kl in key_set or any(
+                        kl == f"last_{dk}" or kl == f"mentioned_{dk}" or kl == f"{dk}_value"
+                        for dk in key_set
+                    )
+                    if is_key_match and isinstance(val, str) and val.strip().lower() in lower_toks:
+                        return True
+                    if _walk(val, kl):
+                        return True
+            elif isinstance(node, list):
+                for item in node:
+                    if _walk(item, parent_key):
+                        return True
+            elif isinstance(node, str):
+                s = node.strip().lower()
+                if s in specific_toks:
+                    return True
+                if cls._contains_high_specificity_token(node, ephemeral_tokens):
+                    return True
+            return False
+
+        return _walk(obj)
+
+    @classmethod
+    def _episode_matches_deletion(
+        cls,
+        summary: str,
+        metadata_json: str,
+        clean_keys: tuple[str, ...],
+        deleted_fact_ids: set[int],
+        ephemeral_tokens: set[str],
+    ) -> bool:
+        """Structured dependency matcher for episodes (never uses bare substring on short words).
+
+        Matches ONLY:
+        1. Explicit metadata fact-id / key dependencies (`fact_ids`, `source_fact_ids`, `keys`, `deleted_keys`).
+        2. Exact structured leaf value equality for deleted key inside `metadata_json`.
+        3. Word-boundary match for high-specificity sentinel tokens (`len >= 6` with digit/underscore/mixed identifier shape,
+           or `len >= 8` non-space token).
+        """
+        key_set = {k.lower() for k in clean_keys}
+        lower_toks = {t.strip().lower() for t in ephemeral_tokens if t and t.strip()}
+        if metadata_json:
+            try:
+                meta = json.loads(metadata_json)
+            except Exception:
+                meta = {}
+            if isinstance(meta, dict):
+                for id_field in ("fact_ids", "source_fact_ids", "dependent_fact_ids"):
+                    vals = meta.get(id_field)
+                    if isinstance(vals, list) and any(int(x) in deleted_fact_ids for x in vals if isinstance(x, int)):
+                        return True
+                for dk in key_set:
+                    mv = meta.get(dk)
+                    if isinstance(mv, str) and mv.strip().lower() in lower_toks:
+                        return True
+        # Word-boundary match ONLY for high-specificity tokens (prevents "no" matching "noted" or "innovation").
+        if cls._contains_high_specificity_token(f"{summary or ''} {metadata_json or ''}", ephemeral_tokens):
+            return True
+        return False
+
+    def _write_audit(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        op_id: str,
+        user_id: str,
+        profile_id: str,
+        deletion_scope: str,
+        scope_ref: str,
+        operation_type: str,
+        status: str,
+        affected_counts: dict[str, int] | None = None,
+        error_class: str = "",
+        now: str | None = None,
+    ) -> None:
+        conn.execute(
+            """
+            INSERT INTO privacy_audit_log
+                (audit_id, op_id, user_id, profile_id, deletion_scope, scope_ref,
+                 operation_type, status, affected_counts_json, error_class, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                f"aud_{uuid.uuid4().hex[:16]}",
+                op_id,
+                user_id,
+                profile_id,
+                deletion_scope,
+                scope_ref,
+                operation_type,
+                status,
+                json.dumps(affected_counts or {}, sort_keys=True),
+                error_class,
+                now or _utc_now(),
+            ),
+        )
+
+    def get_audit_log(
+        self,
+        user_id: str,
+        profile_id: str,
+        *,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """Return PII-free audit metadata strictly scoped to `(user_id, profile_id)`."""
+        sc = MemoryScope(user_id=user_id, profile_id=profile_id)
+        sc.validate()
+        n = sc.normalized()
+        with closing(self._connect()) as conn:
+            rows = conn.execute(
+                """
+                SELECT audit_id, op_id, deletion_scope, scope_ref, operation_type,
+                       status, affected_counts_json, error_class, created_at
+                FROM privacy_audit_log
+                WHERE user_id = ? AND profile_id = ?
+                ORDER BY created_at DESC LIMIT ?
+                """,
+                (n.user_id, n.profile_id, max(1, int(limit))),
+            ).fetchall()
+        return [
+            {
+                "audit_id": r["audit_id"],
+                "op_id": r["op_id"],
+                "deletion_scope": r["deletion_scope"],
+                "scope_ref": r["scope_ref"],
+                "operation_type": r["operation_type"],
+                "status": r["status"],
+                "affected_counts": json.loads(r["affected_counts_json"] or "{}"),
+                "error_class": r["error_class"],
+                "created_at": r["created_at"],
+            }
+            for r in rows
+        ]
+
+    def execute_deletion(
+        self,
+        request: DeletionRequest,
+        *,
+        derived_handlers: dict[str, DerivedDeletionHandler] | None = None,
+        fail_after_db: bool = False,
+    ) -> DeletionResult:
+        """Authoritative, transactional, idempotent, fenced deletion endpoint (Phase 07).
+
+        Deletion authorization is distinct from ordinary memory-read consent:
+        an authenticated owner may delete their own data even after opting out.
+        """
+        try:
+            request.validate_identity()
+        except MemoryIdentityError as exc:
+            return DeletionResult(
+                ok=False,
+                status=DeletionStatus.DENIED,
+                op_id=request.op_id,
+                scope=request.scope,
+                error_class=type(exc).__name__,
+                warnings=("invalid_identity",),
+            )
+
+        uid = request.user_id.strip()
+        pid = request.profile_id.strip()
+        proj = (request.project_id or "").strip()
+        doc = (request.doc_id or "").strip()
+        conv = (request.conversation_id or "").strip()
+        scope_ref = f"proj:{bool(proj)}|doc:{bool(doc)}|conv:{bool(conv)}|keys:{len(request.target_keys)}"
+        now = _utc_now()
+
+        # Fail-closed ownership & authorization check (missing or unnormalized authenticated_user_id => DENIED).
+        raw_auth = request.authenticated_user_id if isinstance(request.authenticated_user_id, str) else ""
+        auth_uid = raw_auth.strip()
+        auth_invalid = (
+            not request.actor_is_authorized
+            or not auth_uid
+            or raw_auth != uid
+            or auth_uid.lower() in _DISALLOWED_PLACEHOLDERS
+            or _has_invisible_control(raw_auth)
+            or auth_uid != uid
+        )
+        if auth_invalid:
+            with closing(self._connect()) as conn:
+                self._write_audit(
+                    conn,
+                    op_id=request.op_id,
+                    user_id=uid,
+                    profile_id=pid,
+                    deletion_scope=request.scope.value,
+                    scope_ref=scope_ref,
+                    operation_type="delete",
+                    status=DeletionStatus.DENIED.value,
+                    error_class="AuthorizationError",
+                    now=now,
+                )
+                conn.commit()
+            return DeletionResult(
+                ok=False,
+                status=DeletionStatus.DENIED,
+                op_id=request.op_id,
+                scope=request.scope,
+                error_class="AuthorizationError",
+                retained_notice="Unauthorized request denied; no records were modified.",
+                warnings=("unauthorized_deletion_denied",),
+            )
+
+        # Require explicit confirmation for broad destructive scopes.
+        if request.scope in BROAD_DELETION_SCOPES and not request.confirmed:
+            return DeletionResult(
+                ok=False,
+                status=DeletionStatus.DENIED,
+                op_id=request.op_id,
+                scope=request.scope,
+                error_class="ConfirmationRequired",
+                retained_notice="Confirmation required for broad deletion scope; no records were modified.",
+                warnings=("confirmation_required",),
+            )
+
+        # Handle non-destructive policy / session scopes cleanly.
+        if request.scope == DeletionScope.DISABLE_MEMORY:
+            self.set_consent(
+                MemoryScope(user_id=uid, profile_id=pid),
+                allow_facts=False,
+                allow_checkpoints=False,
+                allow_messages=False,
+            )
+            with closing(self._connect()) as conn:
+                self._write_audit(
+                    conn, op_id=request.op_id, user_id=uid, profile_id=pid,
+                    deletion_scope=request.scope.value, scope_ref=scope_ref,
+                    operation_type="disable_memory", status=DeletionStatus.DELETED.value,
+                    affected_counts={"consent_disabled": 1}, now=now,
+                )
+                conn.commit()
+            return DeletionResult(
+                ok=True,
+                status=DeletionStatus.DELETED,
+                op_id=request.op_id,
+                scope=request.scope,
+                affected_counts={"consent_disabled": 1},
+                retained_notice=_default_retained_notice(request.scope),
+            )
+
+        if request.scope == DeletionScope.SESSION_CONTEXT:
+            return DeletionResult(
+                ok=True,
+                status=DeletionStatus.DELETED,
+                op_id=request.op_id,
+                scope=request.scope,
+                affected_counts={"session_context_cleared": 1},
+                retained_notice=_default_retained_notice(request.scope),
+            )
+
+        # Validate scope-specific required arguments before computing idempotency fingerprint.
+        clean_keys = tuple(sorted({k.strip().lower() for k in request.target_keys if (k or "").strip()}))
+        req_fp = self._deletion_request_fingerprint(uid, pid, request.scope, proj, doc, conv, clean_keys)
+
+        # Check idempotent replay / conflicting op_id reuse against deletion_jobs.
+        with closing(self._connect()) as conn:
+            prev_job = conn.execute(
+                """
+                SELECT deletion_scope, status, pending_steps_json, request_fingerprint
+                FROM deletion_jobs
+                WHERE user_id = ? AND profile_id = ? AND op_id = ?
+                """,
+                (uid, pid, request.op_id),
+            ).fetchone()
+            if prev_job:
+                prev_fp = prev_job["request_fingerprint"] or ""
+                if (prev_fp and prev_fp != req_fp) or (prev_job["deletion_scope"] != request.scope.value):
+                    return DeletionResult(
+                        ok=False,
+                        status=DeletionStatus.FAILED,
+                        op_id=request.op_id,
+                        scope=request.scope,
+                        error_class="IdempotencyConflictError",
+                        retained_notice="Conflicting deletion request for existing op_id; no records were modified.",
+                        warnings=("deletion_op_id_conflict",),
+                    )
+                prev_status = prev_job["status"]
+                if prev_status == DeletionStatus.DELETED.value:
+                    return DeletionResult(
+                        ok=True,
+                        status=DeletionStatus.ALREADY_ABSENT,
+                        op_id=request.op_id,
+                        scope=request.scope,
+                        retained_notice=_default_retained_notice(request.scope),
+                        warnings=("idempotent_replay",),
+                    )
+                if prev_status in (DeletionStatus.PARTIAL.value, DeletionStatus.PENDING.value):
+                    pend = tuple(json.loads(prev_job["pending_steps_json"] or "[]"))
+                    return DeletionResult(
+                        ok=False,
+                        status=DeletionStatus(prev_status),
+                        op_id=request.op_id,
+                        scope=request.scope,
+                        pending_cleanup=pend,
+                        error_class="DerivedCleanupError",
+                        retained_notice=_default_retained_notice(request.scope),
+                        warnings=("partial_cleanup_pending_recovery",),
+                    )
+        if request.scope in (DeletionScope.FACT, DeletionScope.FACT_GROUP) and not clean_keys:
+            return DeletionResult(
+                ok=False, status=DeletionStatus.FAILED, op_id=request.op_id, scope=request.scope,
+                error_class="InvalidTargetKeys",
+                retained_notice="No target keys provided; no records were modified.",
+            )
+        if request.scope == DeletionScope.CONVERSATION and not conv:
+            return DeletionResult(
+                ok=False, status=DeletionStatus.FAILED, op_id=request.op_id, scope=request.scope,
+                error_class="MissingConversationId",
+                retained_notice="No conversation_id provided; no records were modified.",
+            )
+        if request.scope == DeletionScope.PROJECT_MEMORY and not proj:
+            return DeletionResult(
+                ok=False, status=DeletionStatus.FAILED, op_id=request.op_id, scope=request.scope,
+                error_class="MissingProjectId",
+                retained_notice="No project_id provided; no records were modified.",
+            )
+        if request.scope == DeletionScope.DOCUMENT_STATE and not doc:
+            return DeletionResult(
+                ok=False, status=DeletionStatus.FAILED, op_id=request.op_id, scope=request.scope,
+                error_class="MissingDocId",
+                retained_notice="No doc_id provided; no records were modified.",
+            )
+
+        counts: dict[str, int] = {
+            "memory_facts": 0,
+            "idempotency_ops_redacted": 0,
+            "conversation_checkpoints": 0,
+            "persisted_messages": 0,
+            "episodes": 0,
+        }
+        ephemeral_tokens: set[str] = set()
+        fence_version = 0
+        tx_pre_fence_version: int | None = None
+        tx_committed = False
+
+        try:
+            with closing(self._connect()) as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                try:
+                    pre_fv_row = conn.execute(
+                        """
+                        SELECT COALESCE(MAX(fence_version), 0) AS max_fv
+                        FROM deletion_fences WHERE user_id = ? AND profile_id = ?
+                        """,
+                        (uid, pid),
+                    ).fetchone()
+                    tx_pre_fence_version = int(pre_fv_row["max_fv"] or 0) if pre_fv_row else 0
+                    if request.scope in (DeletionScope.FACT, DeletionScope.FACT_GROUP):
+                        ph = ", ".join("?" for _ in clean_keys)
+                        val_rows = conn.execute(
+                            f"""
+                            SELECT fact_id, value FROM memory_facts
+                            WHERE user_id = ? AND profile_id = ? AND project_id = ? AND doc_id = ?
+                              AND key IN ({ph})
+                            """,
+                            [uid, pid, proj, doc, *clean_keys],
+                        ).fetchall()
+                        deleted_fact_ids: set[int] = set()
+                        for r in val_rows:
+                            deleted_fact_ids.add(int(r["fact_id"]))
+                            v = (r["value"] or "").strip()
+                            if v:
+                                ephemeral_tokens.add(v)
+                        cur = conn.execute(
+                            f"""
+                            DELETE FROM memory_facts
+                            WHERE user_id = ? AND profile_id = ? AND project_id = ? AND doc_id = ?
+                              AND key IN ({ph})
+                            """,
+                            [uid, pid, proj, doc, *clean_keys],
+                        )
+                        counts["memory_facts"] = int(cur.rowcount)
+
+                        # Scrub idempotency_ops.result_json for matching fact scopes (no leftover plaintext/keys).
+                        for k in clean_keys:
+                            t_scope = f"{proj}|{doc}|{k}"
+                            ic = conn.execute(
+                                """
+                                UPDATE idempotency_ops
+                                SET result_json = '{"redacted":true}', status = 'redacted'
+                                WHERE user_id = ? AND profile_id = ? AND target_scope = ? AND status != 'redacted'
+                                """,
+                                (uid, pid, t_scope),
+                            )
+                            counts["idempotency_ops_redacted"] += int(ic.rowcount)
+                            fence_version = max(
+                                fence_version,
+                                self._bump_fence(conn, uid, pid, f"KEY:{k}", request.op_id, now),
+                            )
+
+                        # Remove derived checkpoints / episodes using structured dependency matching (no short-word collateral!).
+                        # When doc_id == "" (global personal fact), sweep checkpoints across all doc_ids for (uid, pid, proj).
+                        if ephemeral_tokens or deleted_fact_ids:
+                            if doc:
+                                cp_rows = conn.execute(
+                                    """
+                                    SELECT checkpoint_id, state_json FROM conversation_checkpoints
+                                    WHERE user_id = ? AND profile_id = ? AND project_id = ? AND doc_id = ?
+                                    """,
+                                    (uid, pid, proj, doc),
+                                ).fetchall()
+                            else:
+                                cp_rows = conn.execute(
+                                    """
+                                    SELECT checkpoint_id, state_json FROM conversation_checkpoints
+                                    WHERE user_id = ? AND profile_id = ? AND project_id = ?
+                                    """,
+                                    (uid, pid, proj),
+                                ).fetchall()
+                            for cpr in cp_rows:
+                                if self._checkpoint_matches_deletion(
+                                    cpr["state_json"] or "", clean_keys, deleted_fact_ids, ephemeral_tokens
+                                ):
+                                    conn.execute(
+                                        "DELETE FROM conversation_checkpoints WHERE checkpoint_id = ?",
+                                        (cpr["checkpoint_id"],),
+                                    )
+                                    counts["conversation_checkpoints"] += 1
+
+                            ep_rows = conn.execute(
+                                """
+                                SELECT episode_id, summary, metadata_json FROM episodes
+                                WHERE user_id = ? AND profile_id = ? AND project_id = ?
+                                """,
+                                (uid, pid, proj),
+                            ).fetchall()
+                            for epr in ep_rows:
+                                if self._episode_matches_deletion(
+                                    epr["summary"] or "", epr["metadata_json"] or "", clean_keys, deleted_fact_ids, ephemeral_tokens
+                                ):
+                                    conn.execute(
+                                        "DELETE FROM episodes WHERE episode_id = ?",
+                                        (epr["episode_id"],),
+                                    )
+                                    counts["episodes"] += 1
+
+                    elif request.scope == DeletionScope.ALL_MEMORIES:
+                        val_rows = conn.execute(
+                            "SELECT value FROM memory_facts WHERE user_id = ? AND profile_id = ?",
+                            (uid, pid),
+                        ).fetchall()
+                        for r in val_rows:
+                            v = (r["value"] or "").strip()
+                            if v:
+                                ephemeral_tokens.add(v)
+                        cur = conn.execute(
+                            "DELETE FROM memory_facts WHERE user_id = ? AND profile_id = ?",
+                            (uid, pid),
+                        )
+                        counts["memory_facts"] = int(cur.rowcount)
+                        ic = conn.execute(
+                            """
+                            UPDATE idempotency_ops
+                            SET result_json = '{"redacted":true}', status = 'redacted'
+                            WHERE user_id = ? AND profile_id = ?
+                              AND operation IN ('put_fact', 'supersede_fact', 'invalidate_fact')
+                              AND status != 'redacted'
+                            """,
+                            (uid, pid),
+                        )
+                        counts["idempotency_ops_redacted"] = int(ic.rowcount)
+                        ep_cur = conn.execute(
+                            "DELETE FROM episodes WHERE user_id = ? AND profile_id = ?",
+                            (uid, pid),
+                        )
+                        counts["episodes"] = int(ep_cur.rowcount)
+                        cp_cur = conn.execute(
+                            "DELETE FROM conversation_checkpoints WHERE user_id = ? AND profile_id = ?",
+                            (uid, pid),
+                        )
+                        counts["conversation_checkpoints"] = int(cp_cur.rowcount)
+                        fence_version = self._bump_fence(conn, uid, pid, "ALL_FACTS", request.op_id, now)
+
+                    elif request.scope == DeletionScope.CONVERSATION:
+                        c1 = conn.execute(
+                            """
+                            DELETE FROM persisted_messages
+                            WHERE user_id = ? AND profile_id = ? AND conversation_id = ?
+                            """,
+                            (uid, pid, conv),
+                        )
+                        counts["persisted_messages"] = int(c1.rowcount)
+                        c2 = conn.execute(
+                            """
+                            DELETE FROM conversation_checkpoints
+                            WHERE user_id = ? AND profile_id = ? AND conversation_id = ?
+                            """,
+                            (uid, pid, conv),
+                        )
+                        counts["conversation_checkpoints"] = int(c2.rowcount)
+                        c3 = conn.execute(
+                            """
+                            DELETE FROM episodes
+                            WHERE user_id = ? AND profile_id = ? AND conversation_id = ?
+                            """,
+                            (uid, pid, conv),
+                        )
+                        counts["episodes"] = int(c3.rowcount)
+                        fence_version = self._bump_fence(conn, uid, pid, f"CONV:{conv}", request.op_id, now)
+
+                    elif request.scope == DeletionScope.CONVERSATION_HISTORY:
+                        c1 = conn.execute(
+                            "DELETE FROM persisted_messages WHERE user_id = ? AND profile_id = ?",
+                            (uid, pid),
+                        )
+                        counts["persisted_messages"] = int(c1.rowcount)
+                        c2 = conn.execute(
+                            "DELETE FROM conversation_checkpoints WHERE user_id = ? AND profile_id = ?",
+                            (uid, pid),
+                        )
+                        counts["conversation_checkpoints"] = int(c2.rowcount)
+                        c3 = conn.execute(
+                            "DELETE FROM episodes WHERE user_id = ? AND profile_id = ?",
+                            (uid, pid),
+                        )
+                        counts["episodes"] = int(c3.rowcount)
+                        fence_version = self._bump_fence(conn, uid, pid, "ALL_CONVS", request.op_id, now)
+
+                    elif request.scope == DeletionScope.PROJECT_MEMORY:
+                        val_rows = conn.execute(
+                            "SELECT value FROM memory_facts WHERE user_id = ? AND profile_id = ? AND project_id = ?",
+                            (uid, pid, proj),
+                        ).fetchall()
+                        for r in val_rows:
+                            v = (r["value"] or "").strip()
+                            if v:
+                                ephemeral_tokens.add(v)
+                        c1 = conn.execute(
+                            "DELETE FROM memory_facts WHERE user_id = ? AND profile_id = ? AND project_id = ?",
+                            (uid, pid, proj),
+                        )
+                        counts["memory_facts"] = int(c1.rowcount)
+                        c2 = conn.execute(
+                            "DELETE FROM conversation_checkpoints WHERE user_id = ? AND profile_id = ? AND project_id = ?",
+                            (uid, pid, proj),
+                        )
+                        counts["conversation_checkpoints"] = int(c2.rowcount)
+                        c3 = conn.execute(
+                            "DELETE FROM episodes WHERE user_id = ? AND profile_id = ? AND project_id = ?",
+                            (uid, pid, proj),
+                        )
+                        counts["episodes"] = int(c3.rowcount)
+                        ic = conn.execute(
+                            """
+                            UPDATE idempotency_ops
+                            SET result_json = '{"redacted":true}', status = 'redacted'
+                            WHERE user_id = ? AND profile_id = ?
+                              AND target_scope LIKE ? AND status != 'redacted'
+                            """,
+                            (uid, pid, f"{proj}|%"),
+                        )
+                        counts["idempotency_ops_redacted"] = int(ic.rowcount)
+                        fence_version = self._bump_fence(conn, uid, pid, f"PROJECT:{proj}", request.op_id, now)
+
+                    elif request.scope == DeletionScope.DOCUMENT_STATE:
+                        val_rows = conn.execute(
+                            "SELECT value FROM memory_facts WHERE user_id = ? AND profile_id = ? AND doc_id = ?",
+                            (uid, pid, doc),
+                        ).fetchall()
+                        for r in val_rows:
+                            v = (r["value"] or "").strip()
+                            if v:
+                                ephemeral_tokens.add(v)
+                        c1 = conn.execute(
+                            "DELETE FROM memory_facts WHERE user_id = ? AND profile_id = ? AND doc_id = ?",
+                            (uid, pid, doc),
+                        )
+                        counts["memory_facts"] = int(c1.rowcount)
+                        c2 = conn.execute(
+                            "DELETE FROM conversation_checkpoints WHERE user_id = ? AND profile_id = ? AND doc_id = ?",
+                            (uid, pid, doc),
+                        )
+                        counts["conversation_checkpoints"] = int(c2.rowcount)
+                        ic = conn.execute(
+                            """
+                            UPDATE idempotency_ops
+                            SET result_json = '{"redacted":true}', status = 'redacted'
+                            WHERE user_id = ? AND profile_id = ?
+                              AND target_scope LIKE ? AND status != 'redacted'
+                            """,
+                            (uid, pid, f"%|{doc}|%"),
+                        )
+                        counts["idempotency_ops_redacted"] = int(ic.rowcount)
+                        fence_version = self._bump_fence(conn, uid, pid, f"DOC:{doc}", request.op_id, now)
+
+                    total_db = sum(counts.values())
+                    db_status = DeletionStatus.DELETED if total_db > 0 else DeletionStatus.ALREADY_ABSENT
+                    conn.execute(
+                        """
+                        INSERT INTO deletion_jobs
+                            (op_id, user_id, profile_id, deletion_scope, status,
+                             pending_steps_json, completed_steps_json, failed_steps_json,
+                             request_fingerprint, updated_at)
+                        VALUES (?, ?, ?, ?, ?, '[]', '[]', '[]', ?, ?)
+                        ON CONFLICT(user_id, profile_id, op_id)
+                        DO UPDATE SET status = excluded.status,
+                                      pending_steps_json = excluded.pending_steps_json,
+                                      completed_steps_json = excluded.completed_steps_json,
+                                      failed_steps_json = excluded.failed_steps_json,
+                                      request_fingerprint = excluded.request_fingerprint,
+                                      updated_at = excluded.updated_at
+                        """,
+                        (request.op_id, uid, pid, request.scope.value, db_status.value, req_fp, now),
+                    )
+                    self._write_audit(
+                        conn,
+                        op_id=request.op_id,
+                        user_id=uid,
+                        profile_id=pid,
+                        deletion_scope=request.scope.value,
+                        scope_ref=scope_ref,
+                        operation_type="delete",
+                        status=db_status.value,
+                        affected_counts=counts,
+                        now=now,
+                    )
+                    conn.commit()
+                    tx_committed = True
+                except Exception:
+                    conn.rollback()
+                    raise
+        except Exception as exc:
+            err_cls = type(exc).__name__
+            try:
+                with closing(self._connect()) as conn:
+                    self._write_audit(
+                        conn, op_id=request.op_id, user_id=uid, profile_id=pid,
+                        deletion_scope=request.scope.value, scope_ref=scope_ref,
+                        operation_type="delete", status=DeletionStatus.FAILED.value,
+                        error_class=err_cls, now=_utc_now(),
+                    )
+                    conn.commit()
+            except Exception:
+                pass
+            return DeletionResult(
+                ok=False,
+                status=DeletionStatus.FAILED,
+                op_id=request.op_id,
+                scope=request.scope,
+                error_class=err_cls,
+                retained_notice="Deletion transaction rolled back; retry safely.",
+            )
+
+        # Phase 2: derived-storage / cache invalidation handlers (recoverable PARTIAL on failure)
+        pending_steps: list[str] = []
+        completed_steps: list[str] = []
+        failed_steps: list[str] = []
+        tokens_tuple = tuple(sorted(ephemeral_tokens))
+        merged_handlers = dict(self._derived_handlers)
+        if derived_handlers:
+            merged_handlers.update(derived_handlers)
+
+        if fail_after_db:
+            pending_steps.append("injected_derived_cleanup_failure")
+            failed_steps.append("injected_derived_cleanup_failure")
+        else:
+            for h_name, handler in merged_handlers.items():
+                try:
+                    handler(request, tokens_tuple)
+                    completed_steps.append(h_name)
+                except Exception:
+                    pending_steps.append(h_name)
+                    failed_steps.append(h_name)
+
+        if pending_steps:
+            with closing(self._connect()) as conn:
+                conn.execute(
+                    """
+                    UPDATE deletion_jobs
+                    SET status = ?, pending_steps_json = ?, completed_steps_json = ?,
+                        failed_steps_json = ?, updated_at = ?
+                    WHERE user_id = ? AND profile_id = ? AND op_id = ?
+                    """,
+                    (
+                        DeletionStatus.PARTIAL.value,
+                        json.dumps(pending_steps),
+                        json.dumps(completed_steps),
+                        json.dumps(failed_steps),
+                        _utc_now(),
+                        uid,
+                        pid,
+                        request.op_id,
+                    ),
+                )
+                self._write_audit(
+                    conn, op_id=request.op_id, user_id=uid, profile_id=pid,
+                    deletion_scope=request.scope.value, scope_ref=scope_ref,
+                    operation_type="derived_cleanup", status=DeletionStatus.PARTIAL.value,
+                    affected_counts=counts, error_class="DerivedCleanupError", now=_utc_now(),
+                )
+                conn.commit()
+            return DeletionResult(
+                ok=False,
+                status=DeletionStatus.PARTIAL,
+                op_id=request.op_id,
+                scope=request.scope,
+                affected_counts=counts,
+                fence_version=fence_version,
+                pre_fence_version=tx_pre_fence_version if tx_committed else None,
+                committed=tx_committed,
+                pending_cleanup=tuple(pending_steps),
+                error_class="DerivedCleanupError",
+                retained_notice=_default_retained_notice(request.scope),
+                warnings=("partial_cleanup_pending_recovery",),
+                ephemeral_redaction_tokens=tokens_tuple,
+            )
+
+        final_status = DeletionStatus.DELETED if sum(counts.values()) > 0 else DeletionStatus.ALREADY_ABSENT
+        return DeletionResult(
+            ok=True,
+            status=final_status,
+            op_id=request.op_id,
+            scope=request.scope,
+            affected_counts=counts,
+            fence_version=fence_version,
+            pre_fence_version=tx_pre_fence_version if tx_committed else None,
+            committed=tx_committed,
+            retained_notice=_default_retained_notice(request.scope),
+            ephemeral_redaction_tokens=tokens_tuple,
+        )
+
+    def recover_pending_deletions(
+        self,
+        user_id: str,
+        profile_id: str,
+        *,
+        derived_handlers: dict[str, DerivedDeletionHandler] | None = None,
+    ) -> dict[str, Any]:
+        """Re-run any pending/partial derived cleanup jobs after restart."""
+        sc = MemoryScope(user_id=user_id, profile_id=profile_id)
+        sc.validate()
+        n = sc.normalized()
+        merged = dict(self._derived_handlers)
+        if derived_handlers:
+            merged.update(derived_handlers)
+        recovered = 0
+        still_pending = 0
+        with closing(self._connect()) as conn:
+            jobs = conn.execute(
+                """
+                SELECT op_id, deletion_scope, pending_steps_json, completed_steps_json
+                FROM deletion_jobs
+                WHERE user_id = ? AND profile_id = ? AND status IN ('PARTIAL', 'PENDING')
+                """,
+                (n.user_id, n.profile_id),
+            ).fetchall()
+            for j in jobs:
+                steps = json.loads(j["pending_steps_json"] or "[]")
+                completed = list(json.loads(j["completed_steps_json"] or "[]"))
+                remaining: list[str] = []
+                failed: list[str] = []
+                req = DeletionRequest(
+                    user_id=n.user_id,
+                    profile_id=n.profile_id,
+                    scope=DeletionScope(j["deletion_scope"]),
+                    op_id=j["op_id"],
+                    confirmed=True,
+                    authenticated_user_id=n.user_id,
+                )
+                for step in steps:
+                    if step in completed:
+                        continue
+                    h = merged.get(step)
+                    if h is None:
+                        # Missing required cleanup handler MUST NEVER count as successful deletion!
+                        remaining.append(step)
+                        continue
+                    try:
+                        h(req, ())
+                        completed.append(step)
+                    except Exception:
+                        remaining.append(step)
+                        failed.append(step)
+                if remaining:
+                    still_pending += 1
+                    conn.execute(
+                        """
+                        UPDATE deletion_jobs
+                        SET status = 'PARTIAL', pending_steps_json = ?, completed_steps_json = ?,
+                            failed_steps_json = ?, updated_at = ?
+                        WHERE user_id = ? AND profile_id = ? AND op_id = ?
+                        """,
+                        (
+                            json.dumps(remaining),
+                            json.dumps(completed),
+                            json.dumps(failed),
+                            _utc_now(),
+                            n.user_id,
+                            n.profile_id,
+                            j["op_id"],
+                        ),
+                    )
+                else:
+                    recovered += 1
+                    conn.execute(
+                        """
+                        UPDATE deletion_jobs
+                        SET status = 'DELETED', pending_steps_json = '[]', completed_steps_json = ?,
+                            failed_steps_json = '[]', updated_at = ?
+                        WHERE user_id = ? AND profile_id = ? AND op_id = ?
+                        """,
+                        (json.dumps(completed), _utc_now(), n.user_id, n.profile_id, j["op_id"]),
+                    )
+                    self._write_audit(
+                        conn, op_id=j["op_id"], user_id=n.user_id, profile_id=n.profile_id,
+                        deletion_scope=j["deletion_scope"], scope_ref="recovery",
+                        operation_type="recovery", status=DeletionStatus.DELETED.value,
+                        now=_utc_now(),
+                    )
+            conn.commit()
+        return {"recovered": recovered, "still_pending": still_pending}
+
+    def set_retention_policy(
+        self,
+        scope: MemoryScope,
+        *,
+        fact_ttl_days: int | None = None,
+        message_ttl_days: int | None = None,
+        checkpoint_ttl_days: int | None = None,
+        episode_ttl_days: int | None = None,
+    ) -> RetentionPolicy:
+        """Persist user-controlled retention settings (enforced via `enforce_retention`)."""
+        scope.validate()
+        sc = scope.normalized()
+        for label, val in (
+            ("fact_ttl_days", fact_ttl_days),
+            ("message_ttl_days", message_ttl_days),
+            ("checkpoint_ttl_days", checkpoint_ttl_days),
+            ("episode_ttl_days", episode_ttl_days),
+        ):
+            if val is not None and int(val) < 0:
+                raise ValueError(f"{label} must be >= 0 or None.")
+        now = _utc_now()
+        with closing(self._connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                self._ensure_profile(conn, sc.user_id, sc.profile_id, now)
+                conn.execute(
+                    """
+                    INSERT INTO retention_policies
+                        (user_id, profile_id, fact_ttl_days, message_ttl_days, checkpoint_ttl_days, episode_ttl_days, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(user_id, profile_id)
+                    DO UPDATE SET fact_ttl_days = excluded.fact_ttl_days,
+                                  message_ttl_days = excluded.message_ttl_days,
+                                  checkpoint_ttl_days = excluded.checkpoint_ttl_days,
+                                  episode_ttl_days = excluded.episode_ttl_days,
+                                  updated_at = excluded.updated_at
+                    """,
+                    (sc.user_id, sc.profile_id, fact_ttl_days, message_ttl_days, checkpoint_ttl_days, episode_ttl_days, now),
+                )
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+        return RetentionPolicy(
+            user_id=sc.user_id,
+            profile_id=sc.profile_id,
+            fact_ttl_days=fact_ttl_days,
+            message_ttl_days=message_ttl_days,
+            checkpoint_ttl_days=checkpoint_ttl_days,
+            episode_ttl_days=episode_ttl_days,
+            updated_at=now,
+        )
+
+    def get_retention_policy(self, scope: MemoryScope) -> RetentionPolicy:
+        scope.validate()
+        sc = scope.normalized()
+        with closing(self._connect()) as conn:
+            row = conn.execute(
+                """
+                SELECT fact_ttl_days, message_ttl_days, checkpoint_ttl_days, episode_ttl_days, updated_at
+                FROM retention_policies WHERE user_id = ? AND profile_id = ?
+                """,
+                (sc.user_id, sc.profile_id),
+            ).fetchone()
+        if not row:
+            return RetentionPolicy(user_id=sc.user_id, profile_id=sc.profile_id)
+        return RetentionPolicy(
+            user_id=sc.user_id,
+            profile_id=sc.profile_id,
+            fact_ttl_days=row["fact_ttl_days"],
+            message_ttl_days=row["message_ttl_days"],
+            checkpoint_ttl_days=row["checkpoint_ttl_days"],
+            episode_ttl_days=row["episode_ttl_days"],
+            updated_at=row["updated_at"],
+        )
+
+    def enforce_retention(
+        self,
+        scope: MemoryScope,
+        *,
+        now_utc: datetime | None = None,
+    ) -> dict[str, int]:
+        """Enforce stored retention TTLs by purging expired records for `(user_id, profile_id)`."""
+        from datetime import timedelta
+        scope.validate()
+        sc = scope.normalized()
+        policy = self.get_retention_policy(sc)
+        ref = now_utc or datetime.now(timezone.utc)
+        purged = {"memory_facts": 0, "persisted_messages": 0, "conversation_checkpoints": 0, "episodes": 0}
+        with closing(self._connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                if policy.fact_ttl_days is not None:
+                    cutoff = (ref - timedelta(days=int(policy.fact_ttl_days))).isoformat(timespec="microseconds")
+                    c = conn.execute(
+                        "DELETE FROM memory_facts WHERE user_id = ? AND profile_id = ? AND updated_at <= ?",
+                        (sc.user_id, sc.profile_id, cutoff),
+                    )
+                    purged["memory_facts"] = int(c.rowcount)
+                if policy.message_ttl_days is not None:
+                    cutoff = (ref - timedelta(days=int(policy.message_ttl_days))).isoformat(timespec="microseconds")
+                    c = conn.execute(
+                        "DELETE FROM persisted_messages WHERE user_id = ? AND profile_id = ? AND created_at <= ?",
+                        (sc.user_id, sc.profile_id, cutoff),
+                    )
+                    purged["persisted_messages"] = int(c.rowcount)
+                if policy.checkpoint_ttl_days is not None:
+                    cutoff = (ref - timedelta(days=int(policy.checkpoint_ttl_days))).isoformat(timespec="microseconds")
+                    c = conn.execute(
+                        "DELETE FROM conversation_checkpoints WHERE user_id = ? AND profile_id = ? AND updated_at <= ?",
+                        (sc.user_id, sc.profile_id, cutoff),
+                    )
+                    purged["conversation_checkpoints"] = int(c.rowcount)
+                if policy.episode_ttl_days is not None:
+                    cutoff = (ref - timedelta(days=int(policy.episode_ttl_days))).isoformat(timespec="microseconds")
+                    c = conn.execute(
+                        "DELETE FROM episodes WHERE user_id = ? AND profile_id = ? AND updated_at <= ?",
+                        (sc.user_id, sc.profile_id, cutoff),
+                    )
+                    purged["episodes"] = int(c.rowcount)
+                if sum(purged.values()) > 0:
+                    self._write_audit(
+                        conn,
+                        op_id=f"ret_{uuid.uuid4().hex[:12]}",
+                        user_id=sc.user_id,
+                        profile_id=sc.profile_id,
+                        deletion_scope="retention_purge",
+                        scope_ref="policy_ttl",
+                        operation_type="retention_purge",
+                        status=DeletionStatus.DELETED.value,
+                        affected_counts=purged,
+                        now=ref.isoformat(timespec="microseconds"),
+                    )
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+        return purged
 
     # ------------------------------------------------------------------
     # Backward-Compatible Convenience API (Used by Existing Tests/Commands)
@@ -1326,7 +2975,9 @@ class MemoryStore:
             require_consent=require_consent,
             request_permission=request_permission,
         )
-        return {r.key: r.value for r in records}
+        # Sort so 'approved' rows are written last and never overwritten by 'pending' rows.
+        ordered = sorted(records, key=lambda r: (0 if r.status != "approved" else 1, r.fact_id))
+        return {r.key: r.value for r in ordered}
 
     def forget(
         self,
@@ -1337,32 +2988,32 @@ class MemoryStore:
         project_id: str = "",
         doc_id: str = "",
     ) -> bool:
-        scope = MemoryScope(user_id=user_id, profile_id=profile_id, project_id=project_id, doc_id=doc_id)
-        scope.validate()
-        sc = scope.normalized()
         k = (key or "").strip().lower()
-        with closing(self._connect()) as conn:
-            cur = conn.execute(
-                """
-                DELETE FROM memory_facts
-                WHERE user_id = ? AND profile_id = ? AND project_id = ? AND doc_id = ? AND key = ?
-                """,
-                (sc.user_id, sc.profile_id, sc.project_id, sc.doc_id, k),
+        res = self.execute_deletion(
+            DeletionRequest(
+                user_id=user_id,
+                profile_id=profile_id,
+                scope=DeletionScope.FACT,
+                target_keys=(k,) if k else (),
+                project_id=project_id,
+                doc_id=doc_id,
+                confirmed=True,
+                authenticated_user_id=user_id,
             )
-            conn.commit()
-            return cur.rowcount > 0
+        )
+        return res.ok and res.affected_counts.get("memory_facts", 0) > 0
 
     def forget_all(self, user_id: str, profile_id: str) -> int:
-        scope = MemoryScope(user_id=user_id, profile_id=profile_id)
-        scope.validate()
-        sc = scope.normalized()
-        with closing(self._connect()) as conn:
-            cur = conn.execute(
-                "DELETE FROM memory_facts WHERE user_id = ? AND profile_id = ?",
-                (sc.user_id, sc.profile_id),
+        res = self.execute_deletion(
+            DeletionRequest(
+                user_id=user_id,
+                profile_id=profile_id,
+                scope=DeletionScope.ALL_MEMORIES,
+                confirmed=True,
+                authenticated_user_id=user_id,
             )
-            conn.commit()
-            return cur.rowcount
+        )
+        return res.affected_counts.get("memory_facts", 0) if res.ok else 0
 
     def render_prompt_block(
         self,
