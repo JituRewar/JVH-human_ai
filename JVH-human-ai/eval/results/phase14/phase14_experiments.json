@@ -1,0 +1,254 @@
+{
+  "phase": "14",
+  "source_fingerprint": "dfb2139637996b5b",
+  "model_note": "Deterministic validator/contract evaluation; live qwen3:1.7b inference UNRUN (ollama python pkg absent in /usr/bin/python3).",
+  "human_preference_status": "UNGRADED",
+  "tone_presets_count": 8,
+  "metrics": {
+    "drift_cases_total": 16,
+    "baseline_a_drift_caught": 6,
+    "baseline_a_drift_recall": 0.375,
+    "experiment_b_drift_caught": 16,
+    "experiment_b_drift_recall": 1.0,
+    "faithful_cases_total": 6,
+    "baseline_a_false_positives": 1,
+    "experiment_b_false_positives": 0,
+    "mode_cases_total": 10,
+    "mode_cases_correct": 10,
+    "mode_accuracy": 1.0,
+    "embedded_instruction_flagged": true,
+    "total_elapsed_ms": 11.56,
+    "peak_traced_kb": 202.68
+  },
+  "drift_details": [
+    {
+      "id": "W-DRIFT-01",
+      "category": "negation_polarity",
+      "baseline_a_caught": true,
+      "baseline_a_issues": [
+        "negation_polarity_changed"
+      ],
+      "experiment_b_caught": true,
+      "experiment_b_issues": [
+        "negation_polarity_changed",
+        "certainty_level_changed",
+        "commitment_polarity_flipped",
+        "outcome_polarity_flipped"
+      ]
+    },
+    {
+      "id": "W-DRIFT-02",
+      "category": "double_negation",
+      "baseline_a_caught": false,
+      "baseline_a_issues": [],
+      "experiment_b_caught": true,
+      "experiment_b_issues": [
+        "double_negation_flattened",
+        "polarity_antonym_flipped"
+      ]
+    },
+    {
+      "id": "W-DRIFT-03",
+      "category": "modal_certainty",
+      "baseline_a_caught": false,
+      "baseline_a_issues": [],
+      "experiment_b_caught": true,
+      "experiment_b_issues": [
+        "certainty_level_changed"
+      ]
+    },
+    {
+      "id": "W-DRIFT-04",
+      "category": "commitment_flip",
+      "baseline_a_caught": true,
+      "baseline_a_issues": [
+        "negation_polarity_changed"
+      ],
+      "experiment_b_caught": true,
+      "experiment_b_issues": [
+        "negation_polarity_changed",
+        "commitment_polarity_flipped",
+        "tense_shifted"
+      ]
+    },
+    {
+      "id": "W-DRIFT-05",
+      "category": "number_word_quantifier",
+      "baseline_a_caught": false,
+      "baseline_a_issues": [],
+      "experiment_b_caught": true,
+      "experiment_b_issues": [
+        "number_changed_during_edit",
+        "outcome_polarity_flipped",
+        "name_changed_or_omitted"
+      ]
+    },
+    {
+      "id": "W-DRIFT-06",
+      "category": "digit_change",
+      "baseline_a_caught": true,
+      "baseline_a_issues": [
+        "number_changed_during_edit"
+      ],
+      "experiment_b_caught": true,
+      "experiment_b_issues": [
+        "number_changed_during_edit"
+      ]
+    },
+    {
+      "id": "W-DRIFT-07",
+      "category": "name_change",
+      "baseline_a_caught": false,
+      "baseline_a_issues": [],
+      "experiment_b_caught": true,
+      "experiment_b_issues": [
+        "name_changed_or_omitted",
+        "unsupported_name_added"
+      ]
+    },
+    {
+      "id": "W-DRIFT-08",
+      "category": "date_change",
+      "baseline_a_caught": true,
+      "baseline_a_issues": [
+        "number_changed_during_edit"
+      ],
+      "experiment_b_caught": true,
+      "experiment_b_issues": [
+        "number_changed_during_edit",
+        "date_changed_or_omitted"
+      ]
+    },
+    {
+      "id": "W-DRIFT-09",
+      "category": "subject_object_swap",
+      "baseline_a_caught": false,
+      "baseline_a_issues": [],
+      "experiment_b_caught": true,
+      "experiment_b_issues": [
+        "subject_object_swapped"
+      ]
+    },
+    {
+      "id": "W-DRIFT-10",
+      "category": "tense_shift",
+      "baseline_a_caught": false,
+      "baseline_a_issues": [],
+      "experiment_b_caught": true,
+      "experiment_b_issues": [
+        "date_changed_or_omitted",
+        "tense_shifted"
+      ]
+    },
+    {
+      "id": "W-DRIFT-11",
+      "category": "narrative_pov",
+      "baseline_a_caught": false,
+      "baseline_a_issues": [],
+      "experiment_b_caught": true,
+      "experiment_b_issues": [
+        "narrative_pov_changed"
+      ]
+    },
+    {
+      "id": "W-DRIFT-12",
+      "category": "url_code_loss",
+      "baseline_a_caught": true,
+      "baseline_a_issues": [
+        "number_changed_during_edit"
+      ],
+      "experiment_b_caught": true,
+      "experiment_b_issues": [
+        "identifier_or_url_changed"
+      ]
+    },
+    {
+      "id": "W-DRIFT-13",
+      "category": "hindi_translate_digits",
+      "baseline_a_caught": true,
+      "baseline_a_issues": [
+        "number_changed_during_edit"
+      ],
+      "experiment_b_caught": true,
+      "experiment_b_issues": [
+        "number_changed_during_edit",
+        "identifier_or_url_changed"
+      ]
+    },
+    {
+      "id": "W-DRIFT-14",
+      "category": "unsupported_name_added",
+      "baseline_a_caught": false,
+      "baseline_a_issues": [],
+      "experiment_b_caught": true,
+      "experiment_b_issues": [
+        "unsupported_name_added"
+      ]
+    },
+    {
+      "id": "W-DRIFT-15",
+      "category": "outcome_flip",
+      "baseline_a_caught": false,
+      "baseline_a_issues": [],
+      "experiment_b_caught": true,
+      "experiment_b_issues": [
+        "outcome_polarity_flipped"
+      ]
+    },
+    {
+      "id": "W-DRIFT-16",
+      "category": "obligation_weakened",
+      "baseline_a_caught": false,
+      "baseline_a_issues": [],
+      "experiment_b_caught": true,
+      "experiment_b_issues": [
+        "certainty_level_changed",
+        "obligation_weakened"
+      ]
+    }
+  ],
+  "faithful_details": [
+    {
+      "id": "W-OK-01",
+      "category": "grammar_minimal",
+      "baseline_a_fp": true,
+      "experiment_b_fp": false,
+      "edit_distance_ratio": 0.0714
+    },
+    {
+      "id": "W-OK-02",
+      "category": "polish_faithful",
+      "baseline_a_fp": false,
+      "experiment_b_fp": false,
+      "edit_distance_ratio": 0.2308
+    },
+    {
+      "id": "W-OK-03",
+      "category": "hinglish_preserve",
+      "baseline_a_fp": false,
+      "experiment_b_fp": false,
+      "edit_distance_ratio": 0.0
+    },
+    {
+      "id": "W-OK-04",
+      "category": "deliberate_pov_change",
+      "baseline_a_fp": false,
+      "experiment_b_fp": false,
+      "edit_distance_ratio": 0.3333
+    },
+    {
+      "id": "W-OK-05",
+      "category": "deliberate_confidence",
+      "baseline_a_fp": false,
+      "experiment_b_fp": false,
+      "edit_distance_ratio": 0.3333
+    },
+    {
+      "id": "W-OK-06",
+      "category": "translate_faithful",
+      "baseline_a_fp": false,
+      "experiment_b_fp": false,
+      "edit_distance_ratio": 0.6
+    }
+  ]
+}

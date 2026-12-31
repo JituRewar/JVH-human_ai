@@ -20,6 +20,8 @@ def build_system_prompt_with_spec(
     write_status_note: str = "",
     dialogue_state_block: str = "",
     token_budget: int | None = None,
+    writing_contract=None,
+    tone_preset=None,
 ) -> BehavioralSelectionResult:
     """Build a compact, context-selected system prompt via `jvh.behaviour_spec`."""
     return build_behavioral_system_prompt(
@@ -33,6 +35,8 @@ def build_system_prompt_with_spec(
         write_status_note=write_status_note,
         dialogue_state_block=dialogue_state_block,
         token_budget=token_budget,
+        writing_contract=writing_contract,
+        tone_preset=tone_preset,
     )
 
 
@@ -80,6 +84,7 @@ def build_user_content(
     retrieved_hits: list[dict] | None = None,
     strict_book: bool = False,
     evidence_status: str = "not_needed",
+    writing_contract=None,
 ) -> str:
     intent_dec = getattr(decision, "intent_decision", None)
     lang_ctx = getattr(intent_dec, "language_context", None) if intent_dec is not None else None
@@ -98,6 +103,9 @@ def build_user_content(
                 "Do NOT invent facts, quotes, or [Page X] citations. State honestly that this information was not found in the uploaded book."
                 f"{lang_hint}"
             )
+        if writing_contract is not None and getattr(writing_contract, "source_text", ""):
+            from .writing import format_writing_user_content
+            return format_writing_user_content(writing_contract) + lang_hint
         return user_text + lang_hint
 
     blocks = [f"[Page {h['page']}]\n{_sanitize_untrusted_excerpt(h.get('text', ''))}" for h in retrieved_hits]

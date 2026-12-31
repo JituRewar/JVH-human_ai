@@ -181,6 +181,14 @@ class MemoryRecord:
     status: str
     version: int
     provenance: MemoryProvenance
+    # Optional Phase 17 metadata (defaults preserve full backwards compatibility)
+    subject: str = "user"
+    confidence: float = 1.0
+    valid_at: str | None = None
+    invalid_at: str | None = None
+    expired_at: str | None = None
+    superseded_by_fact_id: int | None = None
+    consent_version: int = 1
 
 
 @dataclass(frozen=True)
@@ -1132,6 +1140,8 @@ class MemoryStore:
                         ),
                     )
                     fact_id = int(existing["fact_id"])
+                    # Phase 18 (P18-04): invalidate dependent episodic records when a source fact changes value.
+                    self._invalidate_dependent_episodes(conn, sc, fact_id, now)
                 else:
                     new_ver = 1
                     cur = conn.execute(
@@ -1435,7 +1445,8 @@ class MemoryStore:
                     params.extend(clean_keys)
 
             sql = (
-                "SELECT fact_id, user_id, profile_id, project_id, doc_id, key, value, status, version, "
+                "SELECT fact_id, user_id, profile_id, project_id, doc_id, key, value, subject, confidence, "
+                "status, version, superseded_by_fact_id, consent_version, valid_at, invalid_at, expired_at, "
                 "source_type, source_role, source_message_id, source_conversation_id, created_at, updated_at "
                 f"FROM memory_facts WHERE {' AND '.join(clauses)} ORDER BY key ASC, doc_id ASC"
             )
@@ -1463,9 +1474,36 @@ class MemoryStore:
                     created_at=r["created_at"],
                     updated_at=r["updated_at"],
                 ),
+                subject=str(r["subject"] or "user"),
+                confidence=float(r["confidence"] if r["confidence"] is not None else 1.0),
+                valid_at=r["valid_at"],
+                invalid_at=r["invalid_at"],
+                expired_at=r["expired_at"],
+                superseded_by_fact_id=int(r["superseded_by_fact_id"]) if r["superseded_by_fact_id"] is not None else None,
+                consent_version=int(r["consent_version"] if r["consent_version"] is not None else 1),
             )
             for r in rows
         ]
+
+    def query_fact_entries(
+        self,
+        scope: MemoryScope,
+        *,
+        statuses: tuple[str, ...] = ("approved",),
+        include_project_wide: bool = True,
+        require_consent: bool = True,
+        request_permission: bool = True,
+    ) -> list[MemoryRecord]:
+        """Convenience read-only scoped query returning enriched `MemoryRecord` entries."""
+        return self.query_facts(
+            MemoryQuery(
+                scope=scope,
+                statuses=statuses,
+                include_project_wide=include_project_wide,
+            ),
+            require_consent=require_consent,
+            request_permission=request_permission,
+        )
 
     # ------------------------------------------------------------------
     # Reliable Session Checkpoints (Consent-Gated, Checksummed, Versioned)
@@ -1988,6 +2026,193 @@ class MemoryStore:
 
         return _walk(obj)
 
+    def _invalidate_dependent_episodes(
+        self,
+        conn: sqlite3.Connection,
+        sc: MemoryScope,
+        fact_id: int,
+        now: str,
+    ) -> int:
+        """Invalidate events, observations & episodes referencing a modified/superseded fact_id."""
+        rows = conn.execute(
+            """
+            SELECT episode_id, status, summary, metadata_json FROM episodes
+            WHERE user_id = ? AND profile_id = ? AND project_id = ?
+            """,
+            (sc.user_id, sc.profile_id, sc.project_id),
+        ).fetchall()
+        updated = 0
+        for r in rows:
+            try:
+                meta = json.loads(r["metadata_json"] or "{}")
+            except Exception:
+                continue
+            if not isinstance(meta, dict) or meta.get("record_kind") == "consent_state":
+                continue
+            refs: set[int] = set()
+            for id_field in ("fact_ids", "source_fact_ids", "dependent_fact_ids"):
+                vals = meta.get(id_field)
+                if isinstance(vals, list):
+                    for x in vals:
+                        if isinstance(x, int):
+                            refs.add(x)
+            if fact_id not in refs:
+                continue
+            kind = meta.get("record_kind")
+            meta["version"] = int(meta.get("version", 1)) + 1
+            if kind == "event":
+                meta["verification_state"] = "superseded"
+                new_status = "superseded"
+                new_summary = "[invalidated: supporting fact updated]"
+            elif kind == "observation":
+                meta["validation_status"] = "invalidated"
+                meta["temporal_applicability"] = "superseded"
+                new_status = "invalidated"
+                new_summary = "[invalidated: supporting fact updated]"
+            else:
+                meta["episode_status"] = "INVALIDATED"
+                new_status = "invalidated"
+                new_summary = "[invalidated: supporting fact updated]"
+            conn.execute(
+                """
+                UPDATE episodes
+                SET summary = ?, metadata_json = ?, status = ?, updated_at = ?
+                WHERE episode_id = ?
+                """,
+                (new_summary, json.dumps(meta, sort_keys=True, ensure_ascii=False), new_status, now, r["episode_id"]),
+            )
+            updated += 1
+        return updated
+
+    def _rebuild_or_prune_orphaned_episodes(
+        self,
+        conn: sqlite3.Connection,
+        uid: str,
+        pid: str,
+        proj: str,
+        deleted_ep_ids: set[str],
+        now: str,
+    ) -> None:
+        """After partial deletion, rebuild parent EpisodeRecords for surviving events or prune orphans."""
+        rows = conn.execute(
+            """
+            SELECT episode_id, conversation_id, summary, metadata_json, status, created_at
+            FROM episodes
+            WHERE user_id = ? AND profile_id = ? AND project_id = ?
+            """,
+            (uid, pid, proj),
+        ).fetchall()
+        ep_ids_present: set[str] = set()
+        children_by_parent: dict[str, list[sqlite3.Row]] = {}
+        for r in rows:
+            try:
+                meta = json.loads(r["metadata_json"] or "{}")
+            except Exception:
+                continue
+            if not isinstance(meta, dict):
+                continue
+            kind = meta.get("record_kind")
+            if kind == "episode":
+                ep_ids_present.add(r["episode_id"])
+            elif kind in ("event", "observation"):
+                parent_id = str(meta.get("episode_id") or "")
+                if parent_id and (parent_id in deleted_ep_ids or parent_id not in ep_ids_present):
+                    children_by_parent.setdefault(parent_id, []).append(r)
+
+        for parent_id, children in children_by_parent.items():
+            if parent_id in ep_ids_present:
+                continue
+            surviving_events: list[tuple[sqlite3.Row, dict[str, Any]]] = []
+            surviving_obs_ids: list[str] = []
+            for ch in children:
+                try:
+                    cmeta = json.loads(ch["metadata_json"] or "{}")
+                except Exception:
+                    continue
+                if cmeta.get("record_kind") == "event" and cmeta.get("verification_state") not in ("invalidated", "superseded"):
+                    surviving_events.append((ch, cmeta))
+                elif cmeta.get("record_kind") == "observation" and cmeta.get("validation_status") != "invalidated":
+                    surviving_obs_ids.append(ch["episode_id"])
+
+            if not surviving_events:
+                # Prune dangling observations with no surviving parent event
+                for ch in children:
+                    conn.execute("DELETE FROM episodes WHERE episode_id = ?", (ch["episode_id"],))
+                continue
+
+            # Rebuild clean parent episode from surviving events only
+            first_row, first_meta = surviving_events[0]
+            all_fids = sorted({
+                int(fid)
+                for _, em in surviving_events
+                for fid in (em.get("source_fact_ids") or ())
+                if isinstance(fid, int)
+            })
+            all_mids = sorted({
+                str(mid)
+                for _, em in surviving_events
+                for mid in (em.get("source_message_ids") or ())
+                if mid
+            })
+            all_deps = sorted({
+                str(d)
+                for _, em in surviving_events
+                for d in (em.get("deletion_dependencies") or ())
+                if d
+            })
+            evt_ids = [er["episode_id"] for er, _ in surviving_events]
+            project_tag = str(first_meta.get("project_tag") or "")
+            topic = project_tag or str(first_meta.get("event_type") or "episode").lower()
+            parts = []
+            for er, em in surviving_events[-4:]:
+                ts_lbl = str(em.get("event_time") or "undated")[:10]
+                parts.append(f"[{ts_lbl}|{em.get('event_type', 'EVENT')}|{em.get('verification_state', 'reported')}] {er['summary'] or ''}")
+            rebuilt_summary = f"{topic} (ACTIVE, outcome=rebuilt_after_partial_delete): " + " -> ".join(parts)
+            rebuilt_meta = {
+                "schema": str(first_meta.get("schema") or "p18_ep_v1"),
+                "record_kind": "episode",
+                "episode_id": parent_id,
+                "doc_id": str(first_meta.get("doc_id") or ""),
+                "topic": topic,
+                "project_tag": project_tag,
+                "event_ids": evt_ids,
+                "observation_ids": surviving_obs_ids,
+                "start_time": first_meta.get("event_time"),
+                "end_time": surviving_events[-1][1].get("event_time"),
+                "episode_status": "ACTIVE",
+                "outcome": "rebuilt_after_partial_delete",
+                "evidence_refs": evt_ids,
+                "source_fact_ids": all_fids,
+                "dependent_fact_ids": all_fids,
+                "source_message_ids": all_mids,
+                "relations": [],
+                "version": 1,
+                "consent_version": int(first_meta.get("consent_version", 1)),
+                "deletion_fence_version": int(first_meta.get("deletion_fence_version", 0)),
+                "deletion_dependencies": all_deps,
+                "created_at": first_row["created_at"] or now,
+                "updated_at": now,
+            }
+            conn.execute(
+                """
+                INSERT INTO episodes
+                    (episode_id, user_id, profile_id, conversation_id, project_id, summary, metadata_json, status, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    parent_id,
+                    uid,
+                    pid,
+                    first_row["conversation_id"] or "",
+                    proj,
+                    rebuilt_summary,
+                    json.dumps(rebuilt_meta, sort_keys=True, ensure_ascii=False),
+                    "active",
+                    first_row["created_at"] or now,
+                    now,
+                ),
+            )
+
     @classmethod
     def _episode_matches_deletion(
         cls,
@@ -2013,6 +2238,8 @@ class MemoryStore:
             except Exception:
                 meta = {}
             if isinstance(meta, dict):
+                if meta.get("record_kind") == "consent_state":
+                    return False
                 for id_field in ("fact_ids", "source_fact_ids", "dependent_fact_ids"):
                     vals = meta.get(id_field)
                     if isinstance(vals, list) and any(int(x) in deleted_fact_ids for x in vals if isinstance(x, int)):
@@ -2391,6 +2618,7 @@ class MemoryStore:
                                 """,
                                 (uid, pid, proj),
                             ).fetchall()
+                            deleted_ep_ids: set[str] = set()
                             for epr in ep_rows:
                                 if self._episode_matches_deletion(
                                     epr["summary"] or "", epr["metadata_json"] or "", clean_keys, deleted_fact_ids, ephemeral_tokens
@@ -2399,7 +2627,10 @@ class MemoryStore:
                                         "DELETE FROM episodes WHERE episode_id = ?",
                                         (epr["episode_id"],),
                                     )
+                                    deleted_ep_ids.add(epr["episode_id"])
                                     counts["episodes"] += 1
+                            if deleted_ep_ids:
+                                self._rebuild_or_prune_orphaned_episodes(conn, uid, pid, proj, deleted_ep_ids, now)
 
                     elif request.scope == DeletionScope.ALL_MEMORIES:
                         val_rows = conn.execute(

@@ -448,14 +448,8 @@ def check_false_capability_claim(reply: str, caps: CapabilityRegistry) -> bool:
 
 
 def check_meaning_diff(src: str, dst: str) -> list[str]:
-    warnings: list[str] = []
-    if re.findall(r"\d+", src) != re.findall(r"\d+", dst):
-        warnings.append("number_changed_during_edit")
-    s_neg = sum(1 for w in re.findall(r"[a-zA-Z']+", src.lower()) if w in _NEG_WORDS)
-    d_neg = sum(1 for w in re.findall(r"[a-zA-Z']+", dst.lower()) if w in _NEG_WORDS)
-    if (s_neg % 2) != (d_neg % 2):
-        warnings.append("negation_polarity_changed")
-    return warnings
+    from .writing import check_meaning_diff_detailed
+    return check_meaning_diff_detailed(src, dst)
 
 
 def check_reversion(reply: str, overrides: dict[str, str]) -> list[str]:

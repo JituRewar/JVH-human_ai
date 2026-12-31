@@ -1,7 +1,6 @@
 """JVH Human AI — Unified conversational intelligence pipeline."""
 
 from .contracts import ConversationRequest, ConversationResponse, EvidenceProvenance, RoutingSummary
-from .pipeline import ConversationalPipeline
 
 __all__ = [
     "ConversationalPipeline",
@@ -10,4 +9,12 @@ __all__ = [
     "EvidenceProvenance",
     "RoutingSummary",
 ]
+
+
+def __getattr__(name: str):
+    if name == "ConversationalPipeline":
+        from .pipeline import ConversationalPipeline
+
+        return ConversationalPipeline
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 

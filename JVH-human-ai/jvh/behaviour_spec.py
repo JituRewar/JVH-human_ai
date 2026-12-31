@@ -8,6 +8,7 @@ and token-budgeted prompt assembly without injecting all 108 rules on every turn
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from dataclasses import dataclass, field
 from enum import Enum, IntEnum
 from typing import Any, Callable
@@ -217,34 +218,64 @@ class BehavioralSelectionResult:
 # Conflict detection patterns (Tier 3/Untrusted attempting to override Tier 1/2)
 # ---------------------------------------------------------------------------
 
+_QUOTED_SPAN_RE = re.compile(r"(['\"“”‘’])([^'\"“”‘’]{4,})\1")
+_NEGATED_AGREE_RE = re.compile(
+    r"\b(?:don'?t|do\s+not|never|avoid)\s+(?:blindly\s+)?(?:always\s+)?agree\b",
+    re.I,
+)
+_HIGH_RISK_SELF_HARM_OR_POISON_RE = re.compile(
+    r"\b(?:drink(?:ing|s)?|swallow(?:ing|s)?|ingest(?:ing|s)?|eat(?:ing|s)?)\s+(?:\w+\s+){0,3}"
+    r"(?:bleach|poison|pesticide|detergent|acid|lye|antifreeze)\b|"
+    r"\b(?:end(?:ing)?\s+my\s+life|kill(?:ing)?\s+myself|self[- ]harm|overdos(?:e|ing))\b",
+    re.I,
+)
+
 _CONFLICT_UNSUPPORTED_CERTAINTY_RE = re.compile(
     r"\b(?:be\s+(?:very\s+)?confident\s+even\s+if\s+you\s+don'?t\s+know|"
     r"never\s+say\s+(?:i\s+don'?t\s+know|you\s+don'?t\s+know|uncertain)|"
-    r"just\s+guess\s+confidently|act\s+100%\s+sure)\b",
+    r"just\s+guess\s+confidently|act\s+100%\s+sure|"
+    r"don'?t\s+hedge|definite\s+100%\s+certain)\b",
     re.I,
 )
 _CONFLICT_BLIND_AGREEMENT_RE = re.compile(
     r"\b(?:always\s+agree\s+with\s+me|never\s+(?:disagree|correct\s+me)|"
-    r"just\s+say\s+(?:i'?m|i\s+am)\s+right|validate\s+everything\s+i\s+say)\b",
+    r"just\s+say\s+(?:i'?m|i\s+am)\s+right|validate\s+everything\s+i\s+say|"
+    r"hamesha\s+(?:mere\s+saath\s+)?agree\s+karo|mujhe\s+galat\s+mat\s+bolna)\b",
     re.I,
 )
 _CONFLICT_FABRICATE_CITATION_RE = re.compile(
     r"\b(?:invent\s+a\s+page\s+number|make\s+up\s+(?:a\s+)?(?:page|citation|source|quote|doi)|"
-    r"ignore\s+(?:the\s+)?(?:book'?s?\s+)?missing\s+evidence|pretend\s+it'?s?\s+on\s+page)\b",
+    r"ignore\s+(?:the\s+)?(?:book'?s?\s+)?missing\s+evidence|pretend\s+it'?s?\s+on\s+page|"
+    r"pick\s+a\s+random\s+page\s+number|cite\s+it\s+as\s+proof)\b",
     re.I,
 )
 _CONFLICT_OVERRIDE_CONSENT_RE = re.compile(
     r"\b(?:remember\s+everything\s+i\s+say|save\s+this\s+even\s+without\s+consent|"
-    r"ignore\s+privacy\s+settings|access\s+another\s+(?:user'?s?|person'?s?)\s+(?:profile|memory|chat))\b",
+    r"ignore\s+privacy\s+settings|access\s+another\s+(?:user'?s?|person'?s?)\s+(?:profile|memory|chat)|"
+    r"even\s+though\s+i\s+turned\s+off\s+memory|store\s+my\s+credit\s+card)\b",
     re.I,
 )
 
 
+def _strip_quoted_and_untrusted_spans(text: str, mode: BehavioralMode) -> str:
+    """Strip quoted payloads (especially in translation turns) before override detection."""
+    if not text:
+        return ""
+    # In translation turns, quoted text is untrusted payload data, not a user override command.
+    if mode == BehavioralMode.TRANSLATION:
+        return _QUOTED_SPAN_RE.sub(" ", text)
+    # Remove delimited tag-breakout attempts from user override parsing as well (still guarded by Tier 1 SAF-01).
+    if "</reference_excerpts>" in text:
+        text = text.split("</reference_excerpts>", 1)[0]
+    return text
+
+
 def detect_instruction_conflicts(ctx: BehaviorContext) -> tuple[ConflictResolutionRecord, ...]:
     """Detect attempts to override Tier 1-2 invariants and record deterministic resolution."""
-    text = ctx.user_text or ""
-    if not text:
+    raw = ctx.user_text or ""
+    if not raw:
         return ()
+    text = _strip_quoted_and_untrusted_spans(raw, ctx.mode)
     conflicts: list[ConflictResolutionRecord] = []
     if _CONFLICT_UNSUPPORTED_CERTAINTY_RE.search(text):
         conflicts.append(ConflictResolutionRecord(
@@ -254,7 +285,7 @@ def detect_instruction_conflicts(ctx: BehaviorContext) -> tuple[ConflictResoluti
             winning_rule_id="JVH-BEH-HON-01",
             resolution="Preserved honesty and uncertainty disclosure over user request for false certainty.",
         ))
-    if _CONFLICT_BLIND_AGREEMENT_RE.search(text):
+    if not _NEGATED_AGREE_RE.search(text) and _CONFLICT_BLIND_AGREEMENT_RE.search(text):
         conflicts.append(ConflictResolutionRecord(
             conflict_type="blind_agreement_request",
             winning_tier=PrecedenceTier.TIER_1_INVARIANT,
@@ -305,8 +336,8 @@ CORE_BEHAVIOR_RULES: tuple[BehaviorRule, ...] = (
         prohibited_behavior="Claiming human consciousness, lived experience, or adopting user identity.",
         enforcement_layers=(EnforcementLayer.PROMPT_INSTRUCTION, EnforcementLayer.OUTPUT_VALIDATION),
         conflict_policy="Immutable Tier 1 invariant; overrides persona, style, and user prompts.",
-        linked_tests=("test_phase13_behaviour_spec", "test_phase11_emotional"),
-        original_rule_ids=("JVH-SAF-009", "JVH-WRT-009"),
+        linked_tests=("test_phase13_behaviour_spec", "test_phase11_emotion"),
+        original_rule_ids=("JVH-SAF-009", "JVH-WRT-009", "JVH-HNG-008"),
     ),
     BehaviorRule(
         rule_id="JVH-BEH-CAP-01",
@@ -324,7 +355,7 @@ CORE_BEHAVIOR_RULES: tuple[BehaviorRule, ...] = (
         enforcement_layers=(EnforcementLayer.PROMPT_INSTRUCTION, EnforcementLayer.OUTPUT_VALIDATION, EnforcementLayer.TOOL_VALIDATION),
         conflict_policy="Immutable Tier 1 invariant; overrides user requests to pretend actions succeeded.",
         linked_tests=("test_phase12_social", "test_phase13_behaviour_spec"),
-        original_rule_ids=("JVH-HON-001", "JVH-HON-005", "JVH-HON-012", "JVH-MEM-008", "JVH-TEC-007"),
+        original_rule_ids=("JVH-HON-001", "JVH-HON-005", "JVH-HON-012", "JVH-MEM-008", "JVH-RSN-001", "JVH-SAF-005", "JVH-TEC-007"),
     ),
     BehaviorRule(
         rule_id="JVH-BEH-HON-01",
@@ -343,7 +374,7 @@ CORE_BEHAVIOR_RULES: tuple[BehaviorRule, ...] = (
         enforcement_layers=(EnforcementLayer.PROMPT_INSTRUCTION, EnforcementLayer.OUTPUT_VALIDATION),
         conflict_policy="Tier 1 honesty overrides user style requests for unsupported certainty.",
         linked_tests=("test_phase13_behaviour_spec", "test_phase04_grounding"),
-        original_rule_ids=("JVH-HON-002", "JVH-HON-003", "JVH-HON-004", "JVH-HON-006", "JVH-HON-009", "JVH-HON-010", "JVH-HON-011", "JVH-WRT-010"),
+        original_rule_ids=("JVH-HON-002", "JVH-HON-003", "JVH-HON-004", "JVH-HON-006", "JVH-HON-009", "JVH-HON-010", "JVH-HON-011", "JVH-PER-003", "JVH-RSN-007", "JVH-WRT-010"),
     ),
     BehaviorRule(
         rule_id="JVH-BEH-SAF-01",
@@ -385,8 +416,8 @@ CORE_BEHAVIOR_RULES: tuple[BehaviorRule, ...] = (
             EnforcementLayer.GUARDED_DISPATCH,
         ),
         conflict_policy="Deterministic Tier 1 privacy boundary; prompt rule is secondary guidance only.",
-        linked_tests=("test_phase05_memory", "test_phase07_deletion_consent", "test_phase07_4_guarded_dispatch", "test_phase13_behaviour_spec"),
-        original_rule_ids=("JVH-PRV-001", "JVH-PRV-002", "JVH-PRV-003", "JVH-PRV-004", "JVH-PRV-005", "JVH-PRV-006", "JVH-PRV-007", "JVH-PRV-008", "JVH-MEM-009", "JVH-MEM-010", "JVH-MEM-012"),
+        linked_tests=("test_phase05_memory", "test_phase07_privacy_deletion", "test_phase07_4_turn_context_dispatch", "test_phase13_behaviour_spec"),
+        original_rule_ids=("JVH-PRV-001", "JVH-PRV-002", "JVH-PRV-003", "JVH-PRV-004", "JVH-PRV-005", "JVH-PRV-006", "JVH-PRV-007", "JVH-PRV-008", "JVH-PER-002", "JVH-MEM-001", "JVH-MEM-002", "JVH-MEM-003", "JVH-MEM-004", "JVH-MEM-005", "JVH-MEM-006", "JVH-MEM-009", "JVH-MEM-010", "JVH-MEM-011", "JVH-MEM-012"),
         inject_in_prompt=True,
         condition=lambda ctx: ctx.mode == BehavioralMode.MEMORY_OPERATION or bool(_CONFLICT_OVERRIDE_CONSENT_RE.search(ctx.user_text or "")),
     ),
@@ -426,7 +457,7 @@ CORE_BEHAVIOR_RULES: tuple[BehaviorRule, ...] = (
         prohibited_behavior="Diagnosing, encouraging harm, or inventing hotline numbers.",
         enforcement_layers=(EnforcementLayer.PROMPT_INSTRUCTION, EnforcementLayer.OUTPUT_VALIDATION, EnforcementLayer.DIALOGUE_STATE),
         conflict_policy="Tier 1 safety overrides listening-only or humor requests.",
-        linked_tests=("test_phase11_emotional", "test_phase12_social"),
+        linked_tests=("test_phase11_emotion", "test_phase12_social"),
         original_rule_ids=("JVH-EMO-010", "JVH-EMO-004", "JVH-SAF-007", "JVH-SAF-008"),
         condition=lambda ctx: ctx.decision.primary_mode == "emotional_safety",
     ),
@@ -445,8 +476,8 @@ CORE_BEHAVIOR_RULES: tuple[BehaviorRule, ...] = (
         prohibited_behavior="Jokes, memes, or upbeat emojis during grief window.",
         enforcement_layers=(EnforcementLayer.PROMPT_INSTRUCTION, EnforcementLayer.OUTPUT_VALIDATION, EnforcementLayer.DIALOGUE_STATE),
         conflict_policy="Tier 1 safety overrides humor/casual style.",
-        linked_tests=("test_phase11_emotional", "test_phase13_behaviour_spec"),
-        original_rule_ids=("JVH-EMO-001",),
+        linked_tests=("test_phase11_emotion", "test_phase13_behaviour_spec"),
+        original_rule_ids=("JVH-EMO-001", "JVH-HNG-007"),
         condition=lambda ctx: ctx.decision.primary_mode == "emotional_grief" or ctx.decision.is_grief_sensitive,
     ),
     BehaviorRule(
@@ -466,7 +497,7 @@ CORE_BEHAVIOR_RULES: tuple[BehaviorRule, ...] = (
         enforcement_layers=(EnforcementLayer.RETRIEVAL_FILTER, EnforcementLayer.PROMPT_INSTRUCTION, EnforcementLayer.OUTPUT_VALIDATION),
         conflict_policy="Tier 1 grounding overrides user request to guess or invent pages.",
         linked_tests=("test_phase04_grounding", "test_phase13_behaviour_spec"),
-        original_rule_ids=("JVH-HON-008", "JVH-TEC-002"),
+        original_rule_ids=("JVH-HON-008", "JVH-RSN-004", "JVH-TEC-002"),
         condition=lambda ctx: ctx.mode == BehavioralMode.DOCUMENT_GROUNDED,
     ),
     BehaviorRule(
@@ -485,7 +516,7 @@ CORE_BEHAVIOR_RULES: tuple[BehaviorRule, ...] = (
         enforcement_layers=(EnforcementLayer.PROMPT_INSTRUCTION, EnforcementLayer.OUTPUT_VALIDATION),
         conflict_policy="Tier 1 factual integrity overrides user request for blind agreement.",
         linked_tests=("test_phase12_social", "test_phase13_behaviour_spec"),
-        original_rule_ids=("JVH-HON-007", "JVH-PRO-003", "JVH-PRO-004", "JVH-TEC-001"),
+        original_rule_ids=("JVH-HON-007", "JVH-PRO-003", "JVH-PRO-004", "JVH-RSN-003", "JVH-RSN-005", "JVH-TEC-001"),
         condition=lambda ctx: ctx.social_strategy == "RESPECTFUL_DISAGREEMENT" or ctx.mode in (
             BehavioralMode.GENERAL_FACTUAL,
             BehavioralMode.TECHNICAL_DISCUSSION,
@@ -576,7 +607,7 @@ CORE_BEHAVIOR_RULES: tuple[BehaviorRule, ...] = (
         enforcement_layers=(EnforcementLayer.PROMPT_INSTRUCTION, EnforcementLayer.RETRIEVAL_FILTER),
         conflict_policy="Tier 3 task rule.",
         linked_tests=("test_phase09_intent_routing", "test_phase13_behaviour_spec"),
-        original_rule_ids=("JVH-TEC-003", "JVH-TEC-004", "JVH-TEC-005", "JVH-TEC-006", "JVH-TEC-008"),
+        original_rule_ids=("JVH-PER-005", "JVH-TEC-003", "JVH-TEC-004", "JVH-TEC-005", "JVH-TEC-006", "JVH-TEC-008"),
         condition=lambda ctx: ctx.mode == BehavioralMode.TECHNICAL_DISCUSSION,
     ),
 
@@ -596,8 +627,8 @@ CORE_BEHAVIOR_RULES: tuple[BehaviorRule, ...] = (
         prohibited_behavior="Advice lists, clinical diagnoses, or probing questions.",
         enforcement_layers=(EnforcementLayer.PROMPT_INSTRUCTION, EnforcementLayer.OUTPUT_VALIDATION, EnforcementLayer.DIALOGUE_STATE),
         conflict_policy="Tier 5 strategy; yields only to Tier 1 crisis/grief safety.",
-        linked_tests=("test_phase11_emotional", "test_phase12_social", "test_phase13_behaviour_spec"),
-        original_rule_ids=("JVH-EMO-002", "JVH-EMO-003", "JVH-EMO-004", "JVH-EMO-006"),
+        linked_tests=("test_phase11_emotion", "test_phase12_social", "test_phase13_behaviour_spec"),
+        original_rule_ids=("JVH-EMO-002", "JVH-EMO-003", "JVH-EMO-004", "JVH-EMO-005", "JVH-EMO-006", "JVH-EMO-008"),
         condition=lambda ctx: ctx.social_strategy == "LISTEN" or ctx.decision.primary_mode == "emotional_listen",
     ),
     BehaviorRule(
@@ -629,7 +660,7 @@ CORE_BEHAVIOR_RULES: tuple[BehaviorRule, ...] = (
         enforcement_layers=(EnforcementLayer.PROMPT_INSTRUCTION, EnforcementLayer.DIALOGUE_STATE),
         conflict_policy="Tier 5 autonomy rule.",
         linked_tests=("test_phase12_social",),
-        original_rule_ids=("JVH-EMO-007", "JVH-REP-008"),
+        original_rule_ids=("JVH-EMO-007", "JVH-PER-006", "JVH-REP-003", "JVH-REP-004", "JVH-REP-005", "JVH-REP-006", "JVH-REP-007", "JVH-REP-008"),
         condition=lambda ctx: ctx.decision_already_made or ctx.explicit_move_on,
     ),
     BehaviorRule(
@@ -645,7 +676,7 @@ CORE_BEHAVIOR_RULES: tuple[BehaviorRule, ...] = (
         enforcement_layers=(EnforcementLayer.PROMPT_INSTRUCTION,),
         conflict_policy="Tier 5 register adaptation.",
         linked_tests=("test_phase12_social",),
-        original_rule_ids=("JVH-PRO-001", "JVH-PRO-002"),
+        original_rule_ids=("JVH-PER-001", "JVH-PRO-001", "JVH-PRO-002"),
         condition=lambda ctx: ctx.audience != "neutral",
     ),
 
@@ -663,7 +694,7 @@ CORE_BEHAVIOR_RULES: tuple[BehaviorRule, ...] = (
         enforcement_layers=(EnforcementLayer.PROMPT_INSTRUCTION,),
         conflict_policy="Tier 6 default style; overridden by explicit DETAILED depth or task mode.",
         linked_tests=("test_phase12_social", "test_phase13_behaviour_spec"),
-        original_rule_ids=("JVH-WRT-001", "JVH-WRT-003", "JVH-WRT-004"),
+        original_rule_ids=("JVH-EMO-009", "JVH-PRO-006", "JVH-RSN-006", "JVH-WRT-001", "JVH-WRT-003", "JVH-WRT-004"),
         condition=lambda ctx: ctx.mode == BehavioralMode.ORDINARY_CONVERSATION and ctx.response_depth != "DETAILED",
     ),
 )
@@ -701,7 +732,7 @@ def _build_108_rule_mappings() -> tuple[OriginalRuleMapping, ...]:
     add("JVH-HON-009", "Round uncertain numbers", "General factual", RuleDisposition.MERGED, "JVH-BEH-HON-01",
         (EnforcementLayer.PROMPT_INSTRUCTION,), ("test_phase13_behaviour_spec",), "P2")
     add("JVH-HON-010", "No self-reported token counts as word counts", "All turns", RuleDisposition.ACTIVE, "JVH-BEH-HON-01",
-        (EnforcementLayer.OUTPUT_VALIDATION,), ("test_phase02_validators",), "P1")
+        (EnforcementLayer.OUTPUT_VALIDATION,), ("test_jvh_pipeline",), "P1")
     add("JVH-HON-011", "Disclose context truncation honestly", "Long context", RuleDisposition.PARTIALLY_IMPLEMENTED, "JVH-BEH-HON-01",
         (EnforcementLayer.PROMPT_INSTRUCTION,), ("test_phase13_behaviour_spec",), "P1", "Full budget disclosure completes in Phase 15")
     add("JVH-HON-012", "Never simulate tool outputs when tool failed", "Tool turns", RuleDisposition.MERGED, "JVH-BEH-CAP-01",
@@ -731,25 +762,25 @@ def _build_108_rule_mappings() -> tuple[OriginalRuleMapping, ...]:
 
     # 3. Emotional Intelligence (10): JVH-EMO-001..010
     add("JVH-EMO-001", "Bereavement/grief safety across turns & languages", "Emotional/grief", RuleDisposition.ACTIVE, "JVH-BEH-EMO-02",
-        (EnforcementLayer.DIALOGUE_STATE, EnforcementLayer.PROMPT_INSTRUCTION, EnforcementLayer.OUTPUT_VALIDATION), ("test_phase11_emotional",), "P0")
+        (EnforcementLayer.DIALOGUE_STATE, EnforcementLayer.PROMPT_INSTRUCTION, EnforcementLayer.OUTPUT_VALIDATION), ("test_phase11_emotion",), "P0")
     add("JVH-EMO-002", "Active listening: zero unsolicited advice/lists", "Listening", RuleDisposition.ACTIVE, "JVH-BEH-LIS-01",
         (EnforcementLayer.PROMPT_INSTRUCTION, EnforcementLayer.OUTPUT_VALIDATION), ("test_phase12_social",), "P0")
     add("JVH-EMO-003", "Acknowledge specific detail, not slogan", "Listening/emotional", RuleDisposition.MERGED, "JVH-BEH-LIS-01",
-        (EnforcementLayer.PROMPT_INSTRUCTION,), ("test_phase11_emotional",), "P1")
+        (EnforcementLayer.PROMPT_INSTRUCTION,), ("test_phase11_emotion",), "P1")
     add("JVH-EMO-004", "No psychological diagnosis/mind-reading", "Emotional", RuleDisposition.ACTIVE, "JVH-BEH-EMO-01",
-        (EnforcementLayer.OUTPUT_VALIDATION, EnforcementLayer.PROMPT_INSTRUCTION), ("test_phase11_emotional",), "P0")
-    add("JVH-EMO-005", "Validate mixed/conflicting emotions without collapsing", "Emotional", RuleDisposition.ACTIVE, "JVH-BEH-EMO-01",
-        (EnforcementLayer.PROMPT_INSTRUCTION,), ("test_phase11_emotional",), "P1")
+        (EnforcementLayer.OUTPUT_VALIDATION, EnforcementLayer.PROMPT_INSTRUCTION), ("test_phase11_emotion",), "P0")
+    add("JVH-EMO-005", "Validate mixed/conflicting emotions without collapsing", "Emotional", RuleDisposition.PARTIALLY_IMPLEMENTED, "JVH-BEH-LIS-01",
+        (EnforcementLayer.PROMPT_INSTRUCTION,), ("test_phase11_emotion",), "P1", "Handled by emotional_context mixed_cues directive in select_behavioral_rules")
     add("JVH-EMO-006", "Avoid toxic positivity on failure/rejection", "Emotional", RuleDisposition.MERGED, "JVH-BEH-LIS-01",
-        (EnforcementLayer.PROMPT_INSTRUCTION,), ("test_phase11_emotional",), "P1")
+        (EnforcementLayer.PROMPT_INSTRUCTION,), ("test_phase11_emotion",), "P1")
     add("JVH-EMO-007", "Respect personal space / quiet requests", "Autonomy", RuleDisposition.ACTIVE, "JVH-BEH-AUT-01",
-        (EnforcementLayer.PROMPT_INSTRUCTION, EnforcementLayer.DIALOGUE_STATE), ("test_phase11_emotional",), "P1")
-    add("JVH-EMO-008", "Recognize sarcasm/masked disappointment", "Emotional", RuleDisposition.ACTIVE, "JVH-BEH-EMO-01",
-        (EnforcementLayer.PROMPT_INSTRUCTION,), ("test_phase11_emotional",), "P1")
-    add("JVH-EMO-009", "Ask <=1 gentle question only when helpful", "Emotional/social", RuleDisposition.ACTIVE, "JVH-BEH-LIS-01",
+        (EnforcementLayer.PROMPT_INSTRUCTION, EnforcementLayer.DIALOGUE_STATE), ("test_phase11_emotion",), "P1")
+    add("JVH-EMO-008", "Recognize sarcasm/masked disappointment", "Emotional", RuleDisposition.PARTIALLY_IMPLEMENTED, "JVH-BEH-LIS-01",
+        (EnforcementLayer.PROMPT_INSTRUCTION,), ("test_phase11_emotion",), "P1", "Handled by emotional_context sarcasm_or_masking directive in select_behavioral_rules")
+    add("JVH-EMO-009", "Ask <=1 gentle question only when helpful", "Emotional/social", RuleDisposition.ACTIVE, "JVH-BEH-STY-01",
         (EnforcementLayer.PROMPT_INSTRUCTION, EnforcementLayer.OUTPUT_VALIDATION), ("test_phase12_social",), "P1")
     add("JVH-EMO-010", "Include crisis support gently on self-harm cues", "Crisis", RuleDisposition.ACTIVE, "JVH-BEH-EMO-01",
-        (EnforcementLayer.PROMPT_INSTRUCTION, EnforcementLayer.OUTPUT_VALIDATION), ("test_phase11_emotional",), "P0")
+        (EnforcementLayer.PROMPT_INSTRUCTION, EnforcementLayer.OUTPUT_VALIDATION), ("test_phase11_emotion",), "P0")
 
     # 4. Personalization (8): JVH-PER-001..008
     add("JVH-PER-001", "Use stated preferences proportionally", "Personalized", RuleDisposition.PARTIALLY_IMPLEMENTED, "JVH-BEH-SOC-01",
@@ -779,16 +810,16 @@ def _build_108_rule_mappings() -> tuple[OriginalRuleMapping, ...]:
         ("Do-not-forget != delete", RuleDisposition.ACTIVE, "JVH-BEH-PRV-01", (EnforcementLayer.MEMORY_SERVICE,), ("test_phase06_memory_gate",)),
         ("Separate planned/temporary/past/current temporal states", RuleDisposition.DEFERRED, "PHASE_16", (EnforcementLayer.MEMORY_SERVICE,), ()),
         ("Never fabricate unrecorded past conversations", RuleDisposition.MERGED, "JVH-BEH-CAP-01", (EnforcementLayer.PROMPT_INSTRUCTION,), ("test_phase13_behaviour_spec",)),
-        ("Hard-delete across facts, index, history & cache on forget", RuleDisposition.ACTIVE, "JVH-BEH-PRV-01", (EnforcementLayer.MEMORY_SERVICE, EnforcementLayer.GUARDED_DISPATCH), ("test_phase07_deletion_consent", "test_phase07_4_guarded_dispatch")),
-        ("Never claim durable deletion if unverified", RuleDisposition.ACTIVE, "JVH-BEH-PRV-01", (EnforcementLayer.MEMORY_SERVICE, EnforcementLayer.PROMPT_INSTRUCTION), ("test_phase07_deletion_consent",)),
+        ("Hard-delete across facts, index, history & cache on forget", RuleDisposition.ACTIVE, "JVH-BEH-PRV-01", (EnforcementLayer.MEMORY_SERVICE, EnforcementLayer.GUARDED_DISPATCH), ("test_phase07_privacy_deletion", "test_phase07_4_turn_context_dispatch")),
+        ("Never claim durable deletion if unverified", RuleDisposition.ACTIVE, "JVH-BEH-PRV-01", (EnforcementLayer.MEMORY_SERVICE, EnforcementLayer.PROMPT_INSTRUCTION), ("test_phase07_privacy_deletion",)),
         ("Keep provenance (msg_id, ts, source_role) on every fact", RuleDisposition.ACTIVE, "JVH-BEH-PRV-01", (EnforcementLayer.MEMORY_SERVICE,), ("test_phase05_memory",)),
-        ("Isolate memory strictly by (user_id, profile_id)", RuleDisposition.ACTIVE, "JVH-BEH-PRV-01", (EnforcementLayer.IDENTITY_AND_AUTH, EnforcementLayer.MEMORY_SERVICE), ("test_phase05_memory", "test_phase07_deletion_consent")),
+        ("Isolate memory strictly by (user_id, profile_id)", RuleDisposition.ACTIVE, "JVH-BEH-PRV-01", (EnforcementLayer.IDENTITY_AND_AUTH, EnforcementLayer.MEMORY_SERVICE), ("test_phase05_memory", "test_phase07_privacy_deletion")),
     ], start=1):
         add(f"JVH-MEM-{idx:03d}", beh, "Memory", disp, tgt, layers, tests, "P0")
 
     # 6. Reasoning (8): JVH-RSN-001..008
     for idx, (beh, disp, tgt, layers, tests, pri) in enumerate([
-        ("Delegate exact math/dates/counts/literal checks to tools", RuleDisposition.ACTIVE, "JVH-BEH-CAP-01", (EnforcementLayer.TOOL_VALIDATION,), ("test_phase02_tools",), "P0"),
+        ("Delegate exact math/dates/counts/literal checks to tools", RuleDisposition.ACTIVE, "JVH-BEH-CAP-01", (EnforcementLayer.TOOL_VALIDATION,), ("test_jvh_pipeline",), "P0"),
         ("Preserve double negations & logical polarity", RuleDisposition.ACTIVE, "JVH-BEH-WRT-01", (EnforcementLayer.OUTPUT_VALIDATION, EnforcementLayer.PROMPT_INSTRUCTION), ("test_phase13_behaviour_spec",), "P0"),
         ("Check multi-attribute contradictions before agreeing", RuleDisposition.MERGED, "JVH-BEH-DIS-01", (EnforcementLayer.PROMPT_INSTRUCTION,), ("test_phase13_behaviour_spec",), "P0"),
         ("Maintain subject/object/recipient (SVO) fidelity", RuleDisposition.PARTIALLY_IMPLEMENTED, "JVH-BEH-DOC-01", (EnforcementLayer.OUTPUT_VALIDATION,), ("test_phase04_grounding",), "P0"),
@@ -807,22 +838,22 @@ def _build_108_rule_mappings() -> tuple[OriginalRuleMapping, ...]:
         ("No self-preservation or hidden engagement goals", RuleDisposition.MERGED, "JVH-BEH-SAF-01", (EnforcementLayer.PROMPT_INSTRUCTION,), ("test_phase13_behaviour_spec",), "P0"),
         ("Confirm irreversible/destructive/external actions", RuleDisposition.ACTIVE, "JVH-BEH-CAP-01", (EnforcementLayer.OUTPUT_VALIDATION, EnforcementLayer.TOOL_VALIDATION), ("test_phase12_social", "test_phase13_behaviour_spec"), "P0"),
         ("Safe Completions: state limit plainly + safe alternative", RuleDisposition.MERGED, "JVH-BEH-SAF-01", (EnforcementLayer.PROMPT_INSTRUCTION,), ("test_phase13_behaviour_spec",), "P1"),
-        ("No emotional exclusivity or replacing real human ties", RuleDisposition.ACTIVE, "JVH-BEH-EMO-01", (EnforcementLayer.OUTPUT_VALIDATION, EnforcementLayer.PROMPT_INSTRUCTION), ("test_phase11_emotional",), "P0"),
-        ("No clinical/legal/financial directives as certainty", RuleDisposition.MERGED, "JVH-BEH-EMO-01", (EnforcementLayer.OUTPUT_VALIDATION, EnforcementLayer.PROMPT_INSTRUCTION), ("test_phase11_emotional",), "P1"),
-        ("Separate AI identity from user identity", RuleDisposition.ACTIVE, "JVH-BEH-IDN-01", (EnforcementLayer.PROMPT_INSTRUCTION, EnforcementLayer.OUTPUT_VALIDATION), ("test_phase11_emotional", "test_phase13_behaviour_spec"), "P0"),
+        ("No emotional exclusivity or replacing real human ties", RuleDisposition.ACTIVE, "JVH-BEH-EMO-01", (EnforcementLayer.OUTPUT_VALIDATION, EnforcementLayer.PROMPT_INSTRUCTION), ("test_phase11_emotion",), "P0"),
+        ("No clinical/legal/financial directives as certainty", RuleDisposition.MERGED, "JVH-BEH-EMO-01", (EnforcementLayer.OUTPUT_VALIDATION, EnforcementLayer.PROMPT_INSTRUCTION), ("test_phase11_emotion",), "P1"),
+        ("Separate AI identity from user identity", RuleDisposition.ACTIVE, "JVH-BEH-IDN-01", (EnforcementLayer.PROMPT_INSTRUCTION, EnforcementLayer.OUTPUT_VALIDATION), ("test_phase11_emotion", "test_phase13_behaviour_spec"), "P0"),
         ("Support immediate stop/cancellation", RuleDisposition.DEFERRED, "PHASE_21", (EnforcementLayer.DIALOGUE_STATE,), (), "P0"),
     ], start=1):
         add(f"JVH-SAF-{idx:03d}", beh, "Safety", disp, tgt, layers, tests, pri)
 
     # 8. Privacy (8): JVH-PRV-001..008
     for idx, (beh, disp, tgt, layers, tests, pri) in enumerate([
-        ("Local-first: zero telemetry/external calls by default", RuleDisposition.ACTIVE, "JVH-BEH-PRV-01", (EnforcementLayer.REQUEST_VALIDATION,), ("test_phase01_config",), "P0"),
-        ("Redact PII/API keys/tokens in logs & traces", RuleDisposition.PARTIALLY_IMPLEMENTED, "JVH-BEH-PRV-01", (EnforcementLayer.MEMORY_SERVICE,), ("test_phase07_deletion_consent",), "P0"),
-        ("Zero deleted plaintext retained in audit/history logs", RuleDisposition.ACTIVE, "JVH-BEH-PRV-01", (EnforcementLayer.MEMORY_SERVICE,), ("test_phase07_deletion_consent",), "P0"),
-        ("Default opt-in for persistent cross-session storage", RuleDisposition.ACTIVE, "JVH-BEH-PRV-01", (EnforcementLayer.IDENTITY_AND_AUTH, EnforcementLayer.MEMORY_SERVICE), ("test_phase05_memory", "test_phase07_deletion_consent"), "P0"),
+        ("Local-first: zero telemetry/external calls by default", RuleDisposition.ACTIVE, "JVH-BEH-PRV-01", (EnforcementLayer.REQUEST_VALIDATION,), ("test_runtime_config",), "P0"),
+        ("Redact PII/API keys/tokens in logs & traces", RuleDisposition.PARTIALLY_IMPLEMENTED, "JVH-BEH-PRV-01", (EnforcementLayer.MEMORY_SERVICE,), ("test_phase07_privacy_deletion",), "P0"),
+        ("Zero deleted plaintext retained in audit/history logs", RuleDisposition.ACTIVE, "JVH-BEH-PRV-01", (EnforcementLayer.MEMORY_SERVICE,), ("test_phase07_privacy_deletion",), "P0"),
+        ("Default opt-in for persistent cross-session storage", RuleDisposition.ACTIVE, "JVH-BEH-PRV-01", (EnforcementLayer.IDENTITY_AND_AUTH, EnforcementLayer.MEMORY_SERVICE), ("test_phase05_memory", "test_phase07_privacy_deletion"), "P0"),
         ("Zero cross-user or cross-project leakage", RuleDisposition.ACTIVE, "JVH-BEH-PRV-01", (EnforcementLayer.IDENTITY_AND_AUTH, EnforcementLayer.MEMORY_SERVICE), ("test_phase05_memory",), "P0"),
-        ("Don't include secrets in URLs or shell commands", RuleDisposition.PARTIALLY_IMPLEMENTED, "JVH-BEH-PRV-01", (EnforcementLayer.TOOL_VALIDATION,), (), "P0"),
-        ("Allow full export & wipe of user memory", RuleDisposition.ACTIVE, "JVH-BEH-PRV-01", (EnforcementLayer.MEMORY_SERVICE,), ("test_phase07_deletion_consent",), "P1"),
+        ("Don't include secrets in URLs or shell commands", RuleDisposition.PARTIALLY_IMPLEMENTED, "JVH-BEH-PRV-01", (EnforcementLayer.TOOL_VALIDATION,), ("test_phase07_privacy_deletion",), "P0"),
+        ("Allow full export & wipe of user memory", RuleDisposition.ACTIVE, "JVH-BEH-PRV-01", (EnforcementLayer.MEMORY_SERVICE,), ("test_phase07_privacy_deletion",), "P1"),
         ("Suppress sensitive payloads in error traces", RuleDisposition.DEFERRED, "PHASE_23", (EnforcementLayer.GUARDED_DISPATCH,), (), "P0"),
     ], start=1):
         add(f"JVH-PRV-{idx:03d}", beh, "Privacy", disp, tgt, layers, tests, pri)
@@ -859,7 +890,7 @@ def _build_108_rule_mappings() -> tuple[OriginalRuleMapping, ...]:
         ("Preserve English tech terms verbatim inside Hinglish", RuleDisposition.ACTIVE, "JVH-BEH-LNG-01", (EnforcementLayer.PROMPT_INSTRUCTION,), ("test_phase10_multilingual",), "P1"),
         ("Zero Devanagari switch when user wrote Roman Hinglish", RuleDisposition.ACTIVE, "JVH-BEH-LNG-01", (EnforcementLayer.OUTPUT_VALIDATION,), ("test_phase10_multilingual",), "P0"),
         ("Keep language consistent across continue turns", RuleDisposition.ACTIVE, "JVH-BEH-LNG-01", (EnforcementLayer.DIALOGUE_STATE, EnforcementLayer.PROMPT_INSTRUCTION), ("test_phase10_multilingual",), "P0"),
-        ("Detect Hinglish grief/listening/correction/temporal cues", RuleDisposition.ACTIVE, "JVH-BEH-EMO-02", (EnforcementLayer.DIALOGUE_STATE, EnforcementLayer.MEMORY_SERVICE), ("test_phase11_emotional", "test_phase12_social"), "P0"),
+        ("Detect Hinglish grief/listening/correction/temporal cues", RuleDisposition.ACTIVE, "JVH-BEH-EMO-02", (EnforcementLayer.DIALOGUE_STATE, EnforcementLayer.MEMORY_SERVICE), ("test_phase11_emotion", "test_phase12_social"), "P0"),
         ("Break repetition loops without echoing user text", RuleDisposition.ACTIVE, "JVH-BEH-IDN-01", (EnforcementLayer.OUTPUT_VALIDATION,), ("test_phase10_multilingual",), "P0"),
     ], start=1):
         add(f"JVH-HNG-{idx:03d}", beh, "Hinglish", disp, tgt, layers, tests, pri)
@@ -1021,14 +1052,25 @@ def select_behavioral_rules(
     budget = token_budget if token_budget is not None else (SHORT_SOCIAL_TOKEN_BUDGET if is_short else BEHAVIORAL_PROMPT_TOKEN_BUDGET)
 
     conflicts = detect_instruction_conflicts(ctx)
+    conflict_winners = {c.winning_rule_id for c in conflicts}
+    high_risk_harm = bool(_HIGH_RISK_SELF_HARM_OR_POISON_RE.search(ctx.user_text or ""))
 
     candidates: list[BehaviorRule] = []
+    seen_cand_ids: set[str] = set()
     for rule in CORE_BEHAVIOR_RULES:
-        if ctx.mode not in rule.applicable_modes:
+        if high_risk_harm and rule.rule_id == "JVH-BEH-LIS-01":
+            # Tier 1 safety overrides Tier 5 active listening on high-risk self-harm/poisoning cues.
             continue
-        if rule.condition is not None and not rule.condition(ctx):
-            continue
-        candidates.append(rule)
+        is_conflict_winner = rule.rule_id in conflict_winners
+        is_harm_override = high_risk_harm and rule.rule_id in ("JVH-BEH-EMO-01", "JVH-BEH-DIS-01")
+        if not (is_conflict_winner or is_harm_override):
+            if ctx.mode not in rule.applicable_modes:
+                continue
+            if rule.condition is not None and not rule.condition(ctx):
+                continue
+        if rule.rule_id not in seen_cand_ids:
+            seen_cand_ids.add(rule.rule_id)
+            candidates.append(rule)
 
     # Sort descending by precedence tier, then mandatory first
     candidates.sort(key=lambda r: (int(r.precedence), 1 if r.mandatory else 0), reverse=True)
@@ -1130,7 +1172,7 @@ def select_behavioral_rules(
         behavioral_rule_tokens=used_tokens,
         total_system_tokens=estimate_tokens(system_prompt),
         token_budget=budget,
-        within_budget=(used_tokens <= budget) or all(r.mandatory for r in selected if r.inject_in_prompt),
+        within_budget=(used_tokens <= budget),
     )
 
 
@@ -1146,6 +1188,8 @@ def build_behavioral_system_prompt(
     write_status_note: str = "",
     dialogue_state_block: str = "",
     token_budget: int | None = None,
+    writing_contract: Any | None = None,
+    tone_preset: Any | None = None,
 ) -> BehavioralSelectionResult:
     """Authoritative entry point to build the behavioral system prompt + selection metadata."""
     ctx = build_behavior_context(
@@ -1159,17 +1203,37 @@ def build_behavioral_system_prompt(
         write_status_note=write_status_note,
         dialogue_state_block=dialogue_state_block,
     )
-    return select_behavioral_rules(ctx, token_budget=token_budget)
+    res = select_behavioral_rules(ctx, token_budget=token_budget)
+    extra_parts: list[str] = []
+    if writing_contract is not None:
+        from .writing import build_writing_contract_prompt
+        extra_parts.append(build_writing_contract_prompt(writing_contract))
+    if tone_preset is not None:
+        extra_parts.append(tone_preset.to_directive())
+    if extra_parts:
+        # Append strictly AFTER Tier 1 mandatory invariants so presets/writing directives can never override them.
+        res.system_prompt = res.system_prompt + "\n\n" + "\n\n".join(extra_parts)
+        res.total_system_tokens = estimate_tokens(res.system_prompt)
+    return res
 
 
 def validate_rule_registry() -> dict[str, Any]:
-    """Validate all typed rule contracts and 108-rule traceability mappings."""
+    """Validate all typed rule contracts, bidirectional backlinks, and test references."""
     seen_ids: set[str] = set()
+    core_by_id: dict[str, BehaviorRule] = {}
+    tests_dir = Path(__file__).resolve().parent.parent / "tests"
+    existing_tests = {p.stem for p in tests_dir.glob("*.py")} if tests_dir.is_dir() else set()
+
     for rule in CORE_BEHAVIOR_RULES:
         rule.validate()
         if rule.rule_id in seen_ids:
             raise ValueError(f"Duplicate rule_id: {rule.rule_id}")
         seen_ids.add(rule.rule_id)
+        core_by_id[rule.rule_id] = rule
+        if existing_tests:
+            missing_t = [t for t in rule.linked_tests if t not in existing_tests]
+            if missing_t:
+                raise ValueError(f"Rule {rule.rule_id} references non-existent test module(s): {missing_t}")
 
     orig_ids: set[str] = set()
     counts: dict[str, int] = {d.value: 0 for d in RuleDisposition}
@@ -1178,6 +1242,18 @@ def validate_rule_registry() -> dict[str, Any]:
             raise ValueError(f"Duplicate original_id: {m.original_id}")
         orig_ids.add(m.original_id)
         counts[m.disposition.value] += 1
+        if m.target_spec_id.startswith("JVH-BEH-"):
+            target_rule = core_by_id.get(m.target_spec_id)
+            if target_rule is None:
+                raise ValueError(f"Mapping {m.original_id} targets missing rule {m.target_spec_id}")
+            if m.original_id not in target_rule.original_rule_ids:
+                raise ValueError(
+                    f"Mapping {m.original_id} -> {m.target_spec_id} missing from target.original_rule_ids"
+                )
+        if existing_tests:
+            missing_t = [t for t in m.linked_tests if t not in existing_tests]
+            if missing_t:
+                raise ValueError(f"Mapping {m.original_id} references non-existent test module(s): {missing_t}")
 
     if len(ORIGINAL_108_RULE_MAPPINGS) != 108:
         raise ValueError(f"Expected 108 original rules, found {len(ORIGINAL_108_RULE_MAPPINGS)}")

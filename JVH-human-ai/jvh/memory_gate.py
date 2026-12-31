@@ -23,6 +23,12 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Callable
 
+from .temporal import (
+    ClockProvider,
+    EventStatus,
+    classify_event_status,
+    parse_relative_date,
+)
 from .memory import (
     DeletionRequest,
     DeletionScope,
@@ -423,10 +429,12 @@ _NEG_GENERIC_RE = re.compile(
 )
 
 _CITY_MOVE_RE = re.compile(
-    r"(?i)\b(?:i\s+(?:just\s+)?moved\s+to|i\s+now\s+live\s+in|i\s+live\s+in|i\s+relocated\s+to|"
-    r"main\s+(?:ab\s+)?([A-Za-z]+)\s+mein\s+rehta\s+h(?:oo|u)n?|"
+    r"(?i)\b(?:i\s+(?:just\s+)?moved\s+to|i\s+(?:now|currently)\s+live\s+in|i\s+live\s+in|i\s+relocated\s+to|"
+    r"(?:main\s+)?ab\s+([A-Za-z]+)\s+mein\s+rehta\s+h(?:oo|u)n?|"
+    r"main\s+([A-Za-z]+)\s+mein\s+rehta\s+h(?:oo|u)n?|"
     r"main\s+([A-Za-z]+)\s+shift\s+ho\s+gaya)\s*"
-    r"(?!for\b|and\b|but\b|because\b|until\b|with\b)([A-Za-z]+(?:\s+(?!for\b|and\b|but\b|because\b|until\b|with\b)[A-Za-z]+)?)?"
+    r"(?!for\b|and\b|but\b|because\b|until\b|with\b|yesterday\b|today\b|tomorrow\b|last\b|next\b|on\b|in\b|at\b|this\b|kal\b|aaj\b|parso\b|pehle\b|ab\b|agle\b|pichle\b)"
+    r"([A-Za-z]+(?:\s+(?!for\b|and\b|but\b|because\b|until\b|with\b|yesterday\b|today\b|tomorrow\b|last\b|next\b|on\b|in\b|at\b|this\b|kal\b|aaj\b|parso\b|pehle\b|ab\b|agle\b|pichle\b)[A-Za-z]+)?)?"
 )
 
 _INLINE_CORR_LANG_RE = re.compile(
@@ -1099,34 +1107,75 @@ def extract_candidates(
 
         m_city = _CITY_MOVE_RE.search(clause)
         if m_city:
-            val = _clean_value(m_city.group(1) or m_city.group(2) or m_city.group(3) or "")
+            val = _clean_value(m_city.group(1) or m_city.group(2) or m_city.group(3) or m_city.group(4) or "")
             if val and val.lower() not in _FILLER_VALUES:
-                is_move = bool(re.search(r"(?i)\b(?:moved|relocated|shift|now\s+live)\b", clause))
-                act, old_v, rsn = _decide_write_action(
-                    "city", val, existing, explicit_correction=is_move
-                )
-                candidates.append(
-                    _make_candidate(
-                        scope,
-                        source_message_id=source_message_id,
-                        source_role=source_role,
-                        subject="user",
-                        predicate="city",
-                        value=val,
-                        assertion_type="correction" if is_move else "factual",
-                        temporal_qualifier="current",
-                        confidence=0.94,
-                        sensitivity="normal",
-                        user_authorized=True,
-                        proposed_action=act,
-                        validation_state="approved",
-                        reason=rsn,
-                        old_value=old_v,
-                        raw_clause=clause,
+                # Phase 16.1 (P16-01): Use temporal lifecycle classifier so future/planned/tentative/
+                # cancelled/hypothetical/historical moves NEVER supersede the current city.
+                _clk = ClockProvider()
+                _ev_status, _ev_cert, _may_sup = classify_event_status(clause, clock=_clk)
+                _rel = parse_relative_date(clause, clock=_clk)
+                _is_future_rel = False
+                if _rel and _rel.start_date and not _rel.is_ambiguous:
+                    try:
+                        _is_future_rel = _rel.start_date[:10] > _clk.today_local().isoformat()
+                    except ValueError:
+                        _is_future_rel = False
+                if _is_future_rel or not _may_sup:
+                    if _ev_status == EventStatus.CANCELLED:
+                        _t_qual, _t_act, _t_state, _t_rsn = "planned", MemoryAction.IGNORE, "rejected", "cancelled_plan_not_current"
+                    elif _ev_status == EventStatus.HYPOTHETICAL:
+                        _t_qual, _t_act, _t_state, _t_rsn = "unspecified", MemoryAction.IGNORE, "rejected", "hypothetical_statement"
+                    elif _ev_status == EventStatus.PAST:
+                        _t_qual, _t_act, _t_state, _t_rsn = "historical", MemoryAction.TEMP, "temporary", "historical_fact_not_current_residence"
+                    else:
+                        _t_qual, _t_act, _t_state, _t_rsn = "planned", MemoryAction.TEMP, "temporary", "future_or_planned_move_does_not_overwrite_current"
+                    candidates.append(
+                        _make_candidate(
+                            scope,
+                            source_message_id=source_message_id,
+                            source_role=source_role,
+                            subject="user",
+                            predicate="city_plan" if _t_qual == "planned" else "previous_city",
+                            value=val,
+                            assertion_type="factual",
+                            temporal_qualifier=_t_qual,
+                            confidence=0.80,
+                            sensitivity="normal",
+                            user_authorized=False,
+                            proposed_action=_t_act,
+                            validation_state=_t_state,
+                            reason=_t_rsn,
+                            raw_clause=clause,
+                        )
                     )
-                )
-                existing["city"] = val
-                matched_in_clause = True
+                    matched_in_clause = True
+                else:
+                    is_move = bool(re.search(r"(?i)\b(?:moved|relocated|shift|now\s+live)\b", clause))
+                    act, old_v, rsn = _decide_write_action(
+                        "city", val, existing, explicit_correction=is_move
+                    )
+                    candidates.append(
+                        _make_candidate(
+                            scope,
+                            source_message_id=source_message_id,
+                            source_role=source_role,
+                            subject="user",
+                            predicate="city",
+                            value=val,
+                            assertion_type="correction" if is_move else "factual",
+                            temporal_qualifier="current",
+                            confidence=0.94,
+                            sensitivity="normal",
+                            user_authorized=True,
+                            proposed_action=act,
+                            validation_state="approved",
+                            reason=rsn,
+                            old_value=old_v,
+                            raw_clause=clause,
+                        )
+                    )
+                    existing["city"] = val
+                    matched_in_clause = True
 
         m_style = _STYLE_PREF_RE.search(clause)
         if m_style:

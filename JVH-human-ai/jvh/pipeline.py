@@ -12,7 +12,10 @@ import time
 from typing import Any, Callable
 import uuid
 
-import ollama
+try:
+    import ollama  # type: ignore[import-not-found]
+except ModuleNotFoundError:  # pragma: no cover - optional in pure-stdlib test envs
+    ollama = None  # type: ignore[assignment]
 
 from .capabilities import CapabilityRegistry
 from .config import (
@@ -45,6 +48,13 @@ from .dialogue_state import (
     classify_transition,
     render_dialogue_state_context,
 )
+from .context_budget import (
+    ContextBudgetManager,
+    allocate_document_evidence,
+    build_static_prefix_cache_key,
+    classify_context_mode,
+    select_relevant_history,
+)
 from .language import normalize_query_for_retrieval, normalize_unicode
 from .memory import (
     DeletionRequest,
@@ -53,6 +63,7 @@ from .memory import (
     MemoryConsentError,
     MemoryIdentityError,
     MemoryProvenance,
+    MemoryRecord,
     MemoryScope,
     MemoryStore,
     extract_correction_overrides,
@@ -61,11 +72,33 @@ from .memory import (
     generate_ephemeral_identity,
     trim_history_to_budget,
 )
+from .episodic import (
+    DerivedEpisodicIndex,
+    EpisodicMemoryStore,
+    format_episodic_prompt_block,
+)
+from .memory_retrieval import (
+    DerivedMemoryIndex,
+    RetrievalBudget,
+    SemanticMemoryQuery,
+    format_retrieved_memory_block,
+    retrieve_memories,
+)
 from .memory_gate import MemoryAction, evaluate_and_execute
 from .intent import classify_intent
 from .prompts import build_system_prompt_with_spec, build_user_content
 from .router import RouteDecision, route_message
-from .tools import try_deterministic_tool
+from .temporal import (
+    ClockProvider,
+    is_time_sensitive_external_query,
+)
+from .tools import RunContext, try_deterministic_tool
+from .writing import (
+    WritingMode,
+    parse_writing_task,
+    resolve_tone_preset,
+    validate_writing_output,
+)
 from .validators import (
     check_false_capability_claim,
     check_meaning_diff,
@@ -270,6 +303,7 @@ class TurnContext:
     history_provenance: str
     owner_tainted: bool
     memory_snapshot: dict[str, str] = field(default_factory=dict)
+    memory_records: tuple[MemoryRecord, ...] = ()
     memory_block: str = ""
     consent_version: int = 0
     facts_allowed: bool = False
@@ -299,6 +333,7 @@ class ConversationalPipeline:
         memory_store: MemoryStore | None = None,
         retrieve_fn: RetrieveFn | None = None,
         metadata_fn: MetadataFn | None = None,
+        clock: ClockProvider | None = None,
     ) -> None:
         base_cfg = config or get_runtime_config()
         resolved_model = model if model is not None else base_cfg.model_name
@@ -331,9 +366,19 @@ class ConversationalPipeline:
         self.user_id = (user_id or "").strip() or eph_uid
         self.profile_id = (profile_id or "").strip() or eph_pid
         self.memory = memory_store or MemoryStore()
+        self.memory_index = DerivedMemoryIndex(self.memory, register_deletion_handler=True)
+        # Phase 18: lightweight episodic index & store (backed by existing MemoryStore.episodes)
+        self.episodic_index = DerivedEpisodicIndex(self.memory, register_deletion_handler=True)
+        self.episodic_store = EpisodicMemoryStore(self.memory, derived_index=self.episodic_index, clock=clock)
+        self._default_allow_episodes: bool = False
         self._retrieve_fn = retrieve_fn
         self._metadata_fn = metadata_fn
         self._capabilities: ModelCapabilities | None = capabilities
+        if ollama is None:
+            raise ModuleNotFoundError(
+                "The 'ollama' Python package is required to instantiate ConversationalPipeline. "
+                "Install runtime dependencies via `pip install -r requirements.txt`."
+            )
         self._client = ollama.Client(host=resolved_host, timeout=self.config.request_timeout_s)
         # Ephemeral, in-memory-only redaction terms per (user_id, profile_id). Never persisted to disk or logs.
         self._forgotten_terms: dict[tuple[str, str], set[str]] = {}
@@ -350,6 +395,15 @@ class ConversationalPipeline:
         self._state_lock = threading.RLock()
         # Authoritative lightweight dialogue-state store (Phase 08).
         self.dialogue_state_store = DialogueStateStore()
+        # Authoritative dynamic context-budget manager (Phase 15).
+        self.budget_manager = ContextBudgetManager()
+        # Injectable deterministic clock & timezone provider (Phase 16).
+        self.clock = clock or ClockProvider()
+
+    def close(self) -> None:
+        """Release derived in-memory index resources cleanly."""
+        if getattr(self, "memory_index", None) is not None:
+            self.memory_index.close()
 
     _MAX_CANONICAL_MESSAGES = 20
     _MAX_CONTEXT_REBUILDS = 2
@@ -1049,6 +1103,7 @@ class ConversationalPipeline:
         strict_book: bool,
         retrieval_attempted: bool,
         private_tokens: tuple[str, ...] = (),
+        writing_contract: Any | None = None,
     ) -> tuple[str, list[str], dict[str, Any], str | None, bool]:
         """Run the FULL validation suite on an initial or regenerated candidate answer.
 
@@ -1122,12 +1177,6 @@ class ConversationalPipeline:
         elif check_false_capability_claim(cleaned, caps):
             retry_reason = "You do NOT have live internet access. Clearly say No."
             is_hard_failure = True
-        elif decision.primary_mode == "grammar_edit" and check_meaning_diff(raw, cleaned):
-            diff_issues = check_meaning_diff(raw, cleaned)
-            retry_reason = (
-                f"Minimal edit check failed ({', '.join(diff_issues)}). "
-                "Fix grammar ONLY while preserving exact original meaning, negation polarity, and all numbers."
-            )
         elif check_reversion(cleaned, overrides):
             ov_str = "; ".join(f"'{new}' (not '{old}')" for old, new in overrides.items())
             retry_reason = f"Apply active user corrections strictly: use {ov_str}."
@@ -1165,6 +1214,36 @@ class ConversationalPipeline:
                         local_warnings.append(f"social_policy_issue:{s_tag}")
                         retry_reason = s_retry
                         is_hard_failure = s_hard
+
+        # P14-01: Run writing-preservation checks orthogonally so privacy, safety,
+        # script-lock, and correction checks are NEVER skipped on writing turns.
+        if decision.primary_mode == "grammar_edit" or (
+            writing_contract is not None and getattr(writing_contract, "source_text", "")
+        ):
+            src_for_check = (
+                writing_contract.source_text
+                if (writing_contract is not None and getattr(writing_contract, "source_text", ""))
+                else raw
+            )
+            w_mode = writing_contract.mode if writing_contract is not None else WritingMode.GRAMMAR_ONLY
+            w_delib = bool(getattr(writing_contract, "deliberate_change_requested", False))
+            w_instr = getattr(writing_contract, "user_instruction", "") if writing_contract is not None else raw
+            w_res = validate_writing_output(
+                src_for_check,
+                cleaned,
+                mode=w_mode,
+                deliberate_change_requested=w_delib,
+                user_instruction=w_instr,
+            )
+            for sw in w_res.soft_warnings:
+                local_warnings.append(f"writing_soft:{sw}")
+            if not w_res.passed and not (is_hard_failure and retry_reason):
+                retry_reason = (
+                    f"Writing preservation check failed ({', '.join(w_res.hard_issues)}). "
+                    "Preserve exact original meaning, negation/double-negation polarity, names, numbers, "
+                    "dates, URLs/code, certainty level, tense, POV, and commitments."
+                )
+                is_hard_failure = True
         if retry_reason is None and strict_book and bad_pages:
             valid_str = ", ".join(f"[Page {p}]" for p in pages) if pages else "NONE"
             retry_reason = (
@@ -1286,6 +1365,9 @@ class ConversationalPipeline:
         eval_tok = int(getattr(resp, "eval_count", 0) or 0)
         eval_dur_ns = int(getattr(resp, "eval_duration", 0) or 0)
         tok_s = round(eval_tok / (eval_dur_ns / 1e9), 2) if eval_dur_ns > 0 else 0.0
+        if prompt_tok > 0:
+            est_prompt = self.budget_manager.estimator.estimate_messages_total(messages, think=think)
+            self.budget_manager.estimator.record_runtime_observation(est_prompt, prompt_tok)
         return content, truncated, prompt_tok, eval_tok, done_reason, tok_s, None
 
     def _load_authorized_memory_snapshot(
@@ -1402,8 +1484,14 @@ class ConversationalPipeline:
         writing_coach: bool,
         user_content: str,
         dialogue_state_block: str = "",
+        writing_contract: Any | None = None,
+        num_predict: int | None = None,
+        think: bool = False,
+        pending_question: str | None = None,
+        active_task_keywords: tuple[str, ...] = (),
+        evidence_budget_meta: dict[str, Any] | None = None,
     ) -> tuple[CapabilityRegistry, dict[str, str], str | None, list[dict[str, str]], dict[str, Any]]:
-        """Construct prompt messages purely from the current validated `TurnContext`."""
+        """Construct prompt messages purely from the current validated `TurnContext` within total `num_ctx` budget."""
         history = list(turn_ctx.history_snapshot)
         caps = CapabilityRegistry(
             book_rag=bool(book_hash),
@@ -1413,16 +1501,65 @@ class ConversationalPipeline:
         )
         intent_dec = getattr(decision, "intent_decision", None)
         s_dec = getattr(intent_dec, "social_decision", None) if intent_dec is not None else None
-        is_ext_draft = bool(s_dec is not None and getattr(s_dec, "is_external_draft", False))
-        eff_memory_block = "" if is_ext_draft else turn_ctx.memory_block
+        is_ext_draft = bool(
+            (s_dec is not None and getattr(s_dec, "is_external_draft", False))
+            or (writing_contract is not None and getattr(writing_contract, "external_facing", False))
+        )
+        keep_short_ctx = bool(intent_dec and intent_dec.preserve_context and intent_dec.followup_dependent)
+        context_mode = classify_context_mode(
+            decision.primary_mode,
+            writing_contract=writing_contract,
+            is_followup_dependent=keep_short_ctx,
+        )
+        selected_mems_result = retrieve_memories(
+            SemanticMemoryQuery(
+                scope=MemoryScope(
+                    user_id=turn_ctx.user_id,
+                    profile_id=turn_ctx.profile_id,
+                    conversation_id=turn_ctx.conversation_id,
+                    project_id=turn_ctx.project_id,
+                    doc_id=turn_ctx.doc_id,
+                ),
+                query_text=raw,
+                intent=decision.primary_mode,
+                context_mode=context_mode,
+                is_external_draft=is_ext_draft,
+                consent_version=turn_ctx.consent_version,
+                deletion_fence_version=turn_ctx.validated_fence_version,
+                budget=RetrievalBudget(max_selected=6, max_tokens=240),
+                retrieval_method="hybrid_adaptive",
+            ),
+            memory_store=self.memory if turn_ctx.facts_allowed and not turn_ctx.incomplete_deletion else None,
+            derived_index=self.memory_index,
+            records_override=() if (not turn_ctx.facts_allowed or turn_ctx.incomplete_deletion) else None,
+            intent_name=decision.primary_mode,
+        )
+        selected_mems = selected_mems_result.as_dict()
+        mems_dropped = max(0, len(turn_ctx.memory_snapshot) - len(selected_mems))
+        ep_res = self.episodic_store.retrieve_episodes(
+            scope=MemoryScope(
+                user_id=turn_ctx.user_id,
+                profile_id=turn_ctx.profile_id,
+                conversation_id=turn_ctx.conversation_id,
+                project_id=turn_ctx.project_id,
+                doc_id=turn_ctx.doc_id,
+            ),
+            query_text=raw,
+            intent=decision.primary_mode,
+            is_external_draft=is_ext_draft,
+            allow_episodes=bool(getattr(self, "_default_allow_episodes", False)),
+        )
+        ep_block = "" if is_ext_draft else format_episodic_prompt_block(ep_res)
+        mem_block_base = "" if is_ext_draft else format_retrieved_memory_block(selected_mems_result)
+        eff_memory_block = "\n\n".join(b for b in (mem_block_base, ep_block) if b)
         overrides = extract_correction_overrides(history, raw)
         user_name = extract_user_name(history, raw)
-        keep_short_ctx = bool(intent_dec and intent_dec.preserve_context and intent_dec.followup_dependent)
         eff_ds_block = (
             dialogue_state_block
             if (dialogue_state_block and (not decision.is_short_social or keep_short_ctx) and not is_ext_draft)
             else ""
         )
+        tone_preset = resolve_tone_preset(route_mode=decision.primary_mode, writing_coach=writing_coach)
         spec_res = build_system_prompt_with_spec(
             decision,
             caps,
@@ -1433,18 +1570,122 @@ class ConversationalPipeline:
             writing_coach=writing_coach,
             write_status_note=write_status_note,
             dialogue_state_block=eff_ds_block,
+            writing_contract=writing_contract,
+            tone_preset=tone_preset,
         )
         system_prompt = spec_res.system_prompt
-        if is_ext_draft:
-            trimmed_history = []
+        est = self.budget_manager.estimator
+        eff_num_predict = (
+            int(num_predict)
+            if num_predict is not None
+            else int(self.config.mode_budgets.get(decision.primary_mode, (384, 0.3))[0])
+        )
+        budget_info = self.budget_manager.compute_available_input_budget(
+            num_ctx=self.config.num_ctx,
+            num_predict=eff_num_predict,
+            msg_count=2,
+            think=think,
+        )
+        sys_tok, tok_src = est.count(system_prompt)
+        user_tok, _ = est.count(user_content)
+        required_tok = sys_tok + user_tok
+        remaining_for_hist = max(0, budget_info["available_input_tokens"] - required_tok)
+        overflow_detected = required_tok > budget_info["available_input_tokens"]
+        overflow_reason: str | None = None
+        if overflow_detected:
+            has_src = writing_contract is not None and bool(getattr(writing_contract, "source_text", ""))
+            overflow_reason = (
+                "required_writing_source_exceeds_budget"
+                if has_src
+                else "required_context_exceeds_budget"
+            )
+
+        if is_ext_draft or overflow_detected:
+            trimmed_history: list[dict[str, str]] = []
+            hist_meta = {
+                "pairs_total": len(history) // 2,
+                "pairs_kept": 0,
+                "pairs_dropped": len(history) // 2,
+                "deduped_pairs": 0,
+                "compressed_pairs": 0,
+                "tokens_used": 0,
+            }
         elif decision.is_short_social:
-            trimmed_history = trim_history_to_budget(history[-4:]) if keep_short_ctx else []
+            hist_slice = history[-4:] if keep_short_ctx else []
+            trimmed_history, hist_meta = select_relevant_history(
+                hist_slice,
+                raw,
+                remaining_for_hist,
+                context_mode="contextual_followup" if keep_short_ctx else context_mode,
+                pending_question=pending_question,
+                active_task_keywords=active_task_keywords,
+                keep_recent_pairs=2,
+                estimator=est,
+            )
         else:
-            trimmed_history = trim_history_to_budget(history)
+            trimmed_history, hist_meta = select_relevant_history(
+                history,
+                raw,
+                remaining_for_hist,
+                context_mode=context_mode,
+                pending_question=pending_question,
+                active_task_keywords=active_task_keywords,
+                keep_recent_pairs=2,
+                estimator=est,
+            )
+
         messages: list[dict[str, str]] = [{"role": "system", "content": system_prompt}]
         messages.extend(trimmed_history)
         messages.append({"role": "user", "content": user_content})
-        return caps, overrides, user_name, messages, spec_res.to_dict()
+
+        total_input_est = est.estimate_messages_total(messages, think=think)
+        static_prefix = system_prompt.split("\n\nAuthorized relevant memories", 1)[0].split("\n\nSaved user-approved facts", 1)[0]
+        static_prefix_tok, _ = est.count(static_prefix)
+        cache_key = build_static_prefix_cache_key(
+            model_name=self.model,
+            num_ctx=self.config.num_ctx,
+            context_mode=context_mode,
+            static_policy_text=static_prefix,
+        )
+        ev_meta = evidence_budget_meta or {}
+        spec_dict = spec_res.to_dict()
+        spec_dict["context_budget"] = {
+            "num_ctx": self.config.num_ctx,
+            "reserved_output_tokens": eff_num_predict,
+            "template_overhead_tokens": budget_info["template_overhead_tokens"],
+            "thinking_reservation_tokens": budget_info["thinking_reservation_tokens"],
+            "safety_margin_tokens": budget_info["safety_margin_tokens"],
+            "available_input_tokens": budget_info["available_input_tokens"],
+            "system_tokens": sys_tok,
+            "user_content_tokens": user_tok,
+            "history_tokens": hist_meta["tokens_used"],
+            "total_input_tokens": total_input_est,
+            "total_effective_tokens": (
+                total_input_est
+                + budget_info["thinking_reservation_tokens"]
+                + budget_info["safety_margin_tokens"]
+                + eff_num_predict
+            ),
+            "overflow_detected": overflow_detected,
+            "overflow_reason": overflow_reason,
+            "token_count_source": tok_src,
+            "context_mode": context_mode,
+            "static_prefix_tokens": static_prefix_tok,
+            "prompt_cache_key": cache_key,
+            "memories_kept": len(selected_mems),
+            "memories_dropped": mems_dropped,
+            "history_pairs_kept": hist_meta["pairs_kept"],
+            "history_pairs_dropped": hist_meta["pairs_dropped"],
+            "history_deduped_pairs": hist_meta["deduped_pairs"],
+            "evidence_hits_kept": ev_meta.get("hits_kept", 0),
+            "evidence_hits_dropped": ev_meta.get("hits_dropped", 0),
+            "evidence_pages_dropped": ev_meta.get("dropped_pages", []),
+            "evidence_tokens_used": ev_meta.get("tokens_used", 0),
+            "evidence_reordered": ev_meta.get("reordered", False),
+            "memory_retrieval": selected_mems_result.to_safe_diagnostics(),
+            "episodic_retrieval": ep_res.to_safe_diagnostics(),
+        }
+        return caps, overrides, user_name, messages, spec_dict
 
     def _guarded_dispatch(
         self,
@@ -1468,6 +1709,8 @@ class ConversationalPipeline:
         overrides: dict[str, str],
         user_name: str | None,
         messages: list[dict[str, str]],
+        spec_meta: dict[str, Any] | None = None,
+        writing_contract: Any | None = None,
         is_retry: bool = False,
         retry_reason: str | None = None,
     ) -> dict[str, Any]:
@@ -1529,8 +1772,9 @@ class ConversationalPipeline:
                         "overrides": overrides,
                         "user_name": user_name,
                         "messages": messages,
+                        "spec_meta": spec_meta,
                     }
-                caps, overrides, user_name, messages, _ = self._build_prompt_bundle(
+                caps, overrides, user_name, messages, spec_meta = self._build_prompt_bundle(
                     turn_ctx,
                     raw=raw,
                     decision=decision,
@@ -1540,6 +1784,10 @@ class ConversationalPipeline:
                     write_status_note=write_status_note,
                     writing_coach=writing_coach,
                     user_content=user_content,
+                    dialogue_state_block="",
+                    writing_contract=writing_contract,
+                    num_predict=num_predict,
+                    think=think,
                 )
                 # ADV-07.4-01: Never carry a pre-rebuild retry_reason (which may embed deleted
                 # overrides or user_name values) into a rebuilt retry dispatch.
@@ -1556,7 +1804,28 @@ class ConversationalPipeline:
                         [{"role": "system", "content": retry_reason}], terms
                     )
                     safe_reason = scrubbed_r[0]["content"]
-                dispatch_messages = messages + [{"role": "system", "content": f"[Corrective Retry — preserve all mandatory invariants] {safe_reason}"}]
+                retry_msg = {"role": "system", "content": f"[Corrective Retry — preserve all mandatory invariants] {safe_reason}"}
+                dispatch_messages = list(messages)
+                # Keep retry within effective context budget by trimming oldest history turns if needed.
+                est = self.budget_manager.estimator
+                retry_budget = self.budget_manager.compute_available_input_budget(
+                    num_ctx=self.config.num_ctx,
+                    num_predict=num_predict,
+                    msg_count=len(dispatch_messages) + 1,
+                    think=think,
+                )["available_input_tokens"]
+                while len(dispatch_messages) > 2 and (
+                    est.estimate_messages_total(dispatch_messages + [retry_msg], think=think) > retry_budget
+                ):
+                    if (
+                        len(dispatch_messages) > 3
+                        and dispatch_messages[1].get("role") == "user"
+                        and dispatch_messages[2].get("role") == "assistant"
+                    ):
+                        del dispatch_messages[1:3]
+                    else:
+                        dispatch_messages.pop(1)
+                dispatch_messages.append(retry_msg)
             else:
                 dispatch_messages = messages
 
@@ -1593,6 +1862,7 @@ class ConversationalPipeline:
                 "overrides": overrides,
                 "user_name": user_name,
                 "messages": messages,
+                "spec_meta": spec_meta,
             }
 
         turn_ctx.status = "ABORTED"
@@ -1725,17 +1995,9 @@ class ConversationalPipeline:
                 metrics={"latency_ms": round(dt, 1), "retrieval_ms": 0.0, "prompt_tokens": 0, "eval_tokens": 0, "extra_calls": 0, "model": self.model, "num_ctx": self.config.num_ctx},
             )
 
-        # 2. Safe deterministic tools (math, date diffs, char/word counts, literal contains)
-        tool_res = try_deterministic_tool(raw)
-        if tool_res is not None:
-            dt = (time.perf_counter() - t_start) * 1000.0
-            return self._make_response(
-                request,
-                answer=tool_res["answer"],
-                mode="deterministic_tool",
-                tool=tool_res["tool"],
-                metrics={"latency_ms": round(dt, 1), "retrieval_ms": 0.0, "prompt_tokens": 0, "eval_tokens": 0, "extra_calls": 0, "model": self.model, "num_ctx": self.config.num_ctx},
-            )
+        # 2. Safe deterministic tools moved AFTER Phase 09 intent routing (Phase 16)
+        # so quoted expressions, writing tasks, code requests, and conceptual questions
+        # are never falsely intercepted.
 
         # 2b. Deterministic PDF metadata query (routed inside the unified pipeline)
         if book_hash and _DOC_META_RE.search(raw):
@@ -1859,6 +2121,75 @@ class ConversationalPipeline:
             reason=decision.reason,
             intent=decision.intent_decision.to_dict() if decision.intent_decision else None,
         )
+
+        # 3c. Phase 16: Context-aware safe deterministic tools (after Phase 09 intent routing)
+        _tool_writing_contract = None
+        if writing_coach or decision.primary_mode in ("grammar_edit", "rewrite", "translation", "creative_writing", "writing_coach", "summarize"):
+            _tool_writing_contract = True  # suppresses false tool triggers on writing/edit tasks
+        tool_res = try_deterministic_tool(
+            raw,
+            route_decision=decision,
+            dialogue_state=ds_snapshot,
+            writing_contract=_tool_writing_contract,
+            clock=self.clock,
+            timezone_name=self.clock.default_tz_name,
+            run_context=RunContext(
+                user_id=user_id,
+                profile_id=profile_id,
+                conversation_id=request.conversation_id,
+                turn_id=turn_ctx.turn_id,
+                timezone_name=self.clock.default_tz_name,
+                clock=self.clock,
+            ),
+        )
+        if tool_res is not None:
+            dt = (time.perf_counter() - t_start) * 1000.0
+            return self._make_response(
+                request,
+                answer=tool_res["answer"],
+                mode="deterministic_tool",
+                tool=tool_res["tool"],
+                routing=routing_summary,
+                metrics={
+                    "latency_ms": round(dt, 1),
+                    "retrieval_ms": 0.0,
+                    "prompt_tokens": 0,
+                    "eval_tokens": 0,
+                    "extra_calls": 0,
+                    "model": self.model,
+                    "num_ctx": self.config.num_ctx,
+                    "tool_selection": {
+                        "tool": tool_res["tool"],
+                        "status": tool_res.get("status", "ok"),
+                        "timezone": self.clock.default_tz_name,
+                    },
+                },
+            )
+
+        # 3d. Phase 16: Honest boundary for live/current-world queries when offline
+        if is_time_sensitive_external_query(raw) and decision.should_retrieve == "none":
+            dt = (time.perf_counter() - t_start) * 1000.0
+            return self._make_response(
+                request,
+                answer=(
+                    "I cannot verify current real-time information (such as today's weather, "
+                    "live market prices, recent news, latest releases, or current officeholders) "
+                    "because I do not have live internet access. If you share the source data or "
+                    "ask about historical facts, I can help with that."
+                ),
+                mode="capability_boundary",
+                routing=routing_summary,
+                metrics={
+                    "latency_ms": round(dt, 1),
+                    "retrieval_ms": 0.0,
+                    "prompt_tokens": 0,
+                    "eval_tokens": 0,
+                    "extra_calls": 0,
+                    "model": self.model,
+                    "num_ctx": self.config.num_ctx,
+                    "temporal_context": {"time_sensitive_external": True, "live_internet": False},
+                },
+            )
 
         # 4. Conditional RAG retrieval (with doc_id scope enforcement & per-channel gating)
         hits, retrieval_used, retrieval_ms, retrieval_attempted, ret_warnings = self._conditional_retrieve(
@@ -2085,13 +2416,51 @@ class ConversationalPipeline:
                     )
                     dialogue_state_block = _scrubbed_ds[0]["content"]
 
+        writing_contract = parse_writing_task(
+            raw,
+            target_language=decision.language,
+            writing_coach_flag=writing_coach,
+        )
+        if writing_contract is not None and writing_contract.mode == WritingMode.WRITING_COACH:
+            writing_coach = True
+
+        num_predict, temperature = self.config.mode_budgets.get(decision.primary_mode, (384, 0.3))
+        if decision.intent_decision is not None:
+            depth = decision.intent_decision.response_depth.value
+            if depth == "BRIEF":
+                num_predict = min(num_predict, 96)
+            elif depth == "DETAILED":
+                num_predict = max(num_predict, 512)
+        effective_think, think_warnings = self._resolve_think(request.think, mode=decision.primary_mode)
+
+        # Phase 15: Allocate document evidence within RAG_MAX_CONTEXT_TOKENS and available budget.
+        ev_budget_meta: dict[str, Any] = {}
+        if hits:
+            pre_budget = self.budget_manager.compute_available_input_budget(
+                num_ctx=self.config.num_ctx,
+                num_predict=num_predict,
+                msg_count=2,
+                think=effective_think,
+            )["available_input_tokens"]
+            raw_tok, _ = self.budget_manager.estimator.count(raw)
+            ev_avail = max(128, pre_budget - 512 - raw_tok)
+            hits, ev_budget_meta = allocate_document_evidence(
+                hits,
+                raw,
+                ev_avail,
+                estimator=self.budget_manager.estimator,
+            )
+
         user_content = build_user_content(
             raw,
             decision,
             retrieved_hits=hits,
             strict_book=strict_book,
             evidence_status=evidence_status,
+            writing_contract=writing_contract,
         )
+        _ds_pending_q = getattr(ds_snapshot, "pending_question", None)
+        _ds_task_kws = tuple(getattr(ds_snapshot.active_task, "keywords", ()) or ()) if getattr(ds_snapshot, "active_task", None) else ()
         caps, overrides, user_name, messages, spec_meta = self._build_prompt_bundle(
             turn_ctx,
             raw=raw,
@@ -2103,16 +2472,58 @@ class ConversationalPipeline:
             writing_coach=writing_coach,
             user_content=user_content,
             dialogue_state_block=dialogue_state_block,
+            writing_contract=writing_contract,
+            num_predict=num_predict,
+            think=effective_think,
+            pending_question=_ds_pending_q,
+            active_task_keywords=_ds_task_kws,
+            evidence_budget_meta=ev_budget_meta,
         )
-
-        num_predict, temperature = self.config.mode_budgets.get(decision.primary_mode, (384, 0.3))
-        if decision.intent_decision is not None:
-            depth = decision.intent_decision.response_depth.value
-            if depth == "BRIEF":
-                num_predict = min(num_predict, 96)
-            elif depth == "DETAILED":
-                num_predict = max(num_predict, 512)
-        effective_think, think_warnings = self._resolve_think(request.think, mode=decision.primary_mode)
+        ctx_budget_meta = spec_meta.get("context_budget", {})
+        if ctx_budget_meta.get("overflow_detected"):
+            ov_reason = ctx_budget_meta.get("overflow_reason") or "required_context_exceeds_budget"
+            ov_warnings = list(ret_warnings) + list(think_warnings) + list(gate_warnings) + [f"context_budget_overflow:{ov_reason}"]
+            dt_ms = (time.perf_counter() - t_start) * 1000.0
+            pages = sorted({int(h["page"]) for h in hits})
+            if ov_reason == "required_writing_source_exceeds_budget":
+                ov_msg = (
+                    "This text is too long to process safely in a single pass without truncating it. "
+                    "Please split it into smaller sections or share the specific passage you'd like me to work on."
+                )
+            else:
+                ov_msg = (
+                    "Your request exceeds the available context window safely reserved for this model. "
+                    "Please shorten the input or narrow the scope so nothing important is lost."
+                )
+            return self._make_response(
+                request,
+                answer=ov_msg,
+                mode=decision.primary_mode,
+                routing=routing_summary,
+                evidence=EvidenceProvenance(
+                    book_hash=book_hash,
+                    book_name=book_name,
+                    retrieval_attempted=retrieval_attempted,
+                    retrieval_used=retrieval_used,
+                    evidence_status=evidence_status,
+                    retrieved_pages=pages,
+                    sources=hits,
+                ),
+                warnings=ov_warnings,
+                metrics={
+                    "latency_ms": round(dt_ms, 1),
+                    "retrieval_ms": round(retrieval_ms, 1),
+                    "prompt_tokens": 0,
+                    "eval_tokens": 0,
+                    "model": self.model,
+                    "num_ctx": self.config.num_ctx,
+                    "think": effective_think,
+                    "extra_calls": 0,
+                    "behavioral_spec": spec_meta,
+                    "context_budget": ctx_budget_meta,
+                    "writing": writing_contract.to_dict() if writing_contract is not None else None,
+                },
+            )
 
         # 6. Guarded model dispatch (Phase 07.4): single privacy boundary for initial call.
         # Validates `turn_ctx.base_fence_version` against authoritative DB fence regardless of
@@ -2137,12 +2548,16 @@ class ConversationalPipeline:
             overrides=overrides,
             user_name=user_name,
             messages=messages,
+            spec_meta=spec_meta,
+            writing_contract=writing_contract,
             is_retry=False,
         )
         caps = dispatch_res["caps"]
         overrides = dispatch_res["overrides"]
         user_name = dispatch_res["user_name"]
         messages = dispatch_res["messages"]
+        if dispatch_res.get("spec_meta") is not None:
+            spec_meta = dispatch_res["spec_meta"]
         answer = dispatch_res["content"]
         truncated = dispatch_res["truncated"]
         prompt_tok = dispatch_res["prompt_tok"]
@@ -2261,6 +2676,7 @@ class ConversationalPipeline:
             strict_book=strict_book,
             retrieval_attempted=retrieval_attempted,
             private_tokens=_priv_tokens,
+            writing_contract=writing_contract,
         )
         warnings.extend(v_warn)
 
@@ -2288,6 +2704,8 @@ class ConversationalPipeline:
                 overrides=overrides,
                 user_name=user_name,
                 messages=messages,
+                spec_meta=spec_meta,
+                writing_contract=writing_contract,
                 is_retry=True,
                 retry_reason=retry_reason,
             )
@@ -2298,6 +2716,8 @@ class ConversationalPipeline:
             overrides = retry_dispatch["overrides"]
             user_name = retry_dispatch["user_name"]
             messages = retry_dispatch["messages"]
+            if retry_dispatch.get("spec_meta") is not None:
+                spec_meta = retry_dispatch["spec_meta"]
             if retry_dispatch["deleted_in_flight"]:
                 any_deleted_in_flight = True
             answer2 = retry_dispatch["content"]
@@ -2332,6 +2752,7 @@ class ConversationalPipeline:
                     strict_book=strict_book,
                     retrieval_attempted=retrieval_attempted,
                     private_tokens=_priv_tokens,
+                    writing_contract=writing_contract,
                 )
                 warnings.extend(v_warn2)
                 answer = answer2
@@ -2375,8 +2796,13 @@ class ConversationalPipeline:
 
         cited_pages = [p for p in extract_cited_pages(answer) if p in set(pages)] if pages else []
 
-        if decision.primary_mode == "grammar_edit":
-            warnings.extend(check_meaning_diff(raw, answer))
+        if decision.primary_mode == "grammar_edit" and "post_retry_validation_failed_fallback" not in warnings and "validation_failed_fallback" not in warnings:
+            src_for_meaning = (
+                writing_contract.source_text
+                if (writing_contract is not None and getattr(writing_contract, "source_text", ""))
+                else raw
+            )
+            warnings.extend(check_meaning_diff(src_for_meaning, answer))
 
         reverted = check_reversion(answer, overrides)
         if reverted:
@@ -2485,6 +2911,8 @@ class ConversationalPipeline:
                 "think": effective_think,
                 "extra_calls": extra_calls,
                 "behavioral_spec": spec_meta,
+                "context_budget": spec_meta.get("context_budget") if isinstance(spec_meta, dict) else None,
+                "writing": writing_contract.to_dict() if writing_contract is not None else None,
                 "memory_events": _sanitize_memory_events(gate_res.executed),
                 "memory_temp_count": len(gate_res.temporary_items),
                 "memory_clarifications": len(gate_res.clarifications),

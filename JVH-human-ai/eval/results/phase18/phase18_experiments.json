@@ -1,0 +1,52 @@
+{
+  "phase": 18,
+  "source_fingerprint": "c7010ee1ebfc4b56",
+  "reference_clock": "2026-12-31T10:00:00+00:00",
+  "schema_version": 4,
+  "experiments": {
+    "A_baseline_phase17_facts_only": {
+      "event_extraction_precision": 0.0,
+      "event_extraction_recall": 0.0,
+      "episode_grouping_accuracy": 0.0,
+      "episodic_recall_at_5": 0.0,
+      "extra_inference_calls": 0,
+      "note": "No structured EventRecord/EpisodeRecord/ObservationRecord existed prior to Phase 18."
+    },
+    "B_deterministic_episodic_selected": {
+      "extraction_tp": 20,
+      "extraction_fp": 0,
+      "extraction_fn": 0,
+      "extraction_tn": 15,
+      "pos_total": 20,
+      "neg_total": 15,
+      "event_extraction_precision": 1.0,
+      "event_extraction_recall": 1.0,
+      "speaker_attribution_accuracy": 1.0,
+      "event_type_accuracy_on_tp": 0.95,
+      "episode_grouping_accuracy": 1.0,
+      "grouping_passed": 5,
+      "grouping_total": 5,
+      "duplicate_event_blocked": true,
+      "episodic_recall_at_5": 1.0,
+      "retrieval_hits": 5,
+      "retrieval_pos_total": 5,
+      "irrelevant_episode_inclusion": 0,
+      "retrieval_neg_total": 4,
+      "cross_profile_leaks": 0,
+      "deletion_leaks": 0,
+      "avg_prompt_tokens": 45.67,
+      "extraction_median_ms": 0.0614,
+      "retrieval_median_ms": 1.9887,
+      "retrieval_p95_ms": 2.0803,
+      "extra_inference_calls": 0
+    },
+    "C_deterministic_plus_model_proposal_hook": {
+      "model_proposals_retained_as_unverified": 1,
+      "model_proposals_promoted_to_approved_fact": 0,
+      "bad_model_proposals_rejected": 2,
+      "extra_inference_calls_if_enabled": 1,
+      "selected": false,
+      "rationale": "Hook retained as optional DI boundary; disabled by default so ordinary turns require 0 extra LLM calls."
+    }
+  }
+}

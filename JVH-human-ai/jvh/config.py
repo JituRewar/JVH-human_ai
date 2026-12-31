@@ -13,7 +13,7 @@ MEMORY_DB_PATH = DATA_DIR / "memory.db"
 CONVERSATIONS_DIR = PROJECT_ROOT / "conversations"
 
 OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "http://localhost:11434")
-MODEL_NAME = os.environ.get("JVH_MODEL", "qwen3:1.7b")
+MODEL_NAME = os.environ.get("JVH_MODEL", "qwen3:14b")
 REQUEST_TIMEOUT_S = float(os.environ.get("JVH_TIMEOUT_S", "90.0"))
 KEEP_ALIVE = os.environ.get("JVH_KEEP_ALIVE", "5m")
 

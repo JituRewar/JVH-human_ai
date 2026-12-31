@@ -1,0 +1,79 @@
+{
+  "host": {
+    "cpu": "12th Gen Intel(R) Core(TM) i7-12700 (12c/20t, 25 MiB L3)",
+    "ram_total_mb": 15661,
+    "gpu": "Intel AlderLake-S GT1 (CPU inference)"
+  },
+  "ollama_version": "0.40.26",
+  "settings": {
+    "num_ctx": 4096,
+    "think": false,
+    "temperature": 0.2,
+    "repeat_penalty": 1.15,
+    "repeat_last_n": 64,
+    "stream": false
+  },
+  "configs": {
+    "A_qwen3_14b_raw_core16": {
+      "n": 16,
+      "ok": 16,
+      "errors": 0,
+      "total_wall_s": 360.38,
+      "first_load_s": 10.578,
+      "avg_wall_s": 22.522,
+      "avg_prompt_tok_s": 42.39,
+      "avg_eval_tok_s": 3.41,
+      "total_eval_tokens": 1120,
+      "peak_mem_used_mb": 13235,
+      "min_mem_avail_mb": 1512,
+      "max_swap_used_mb": 2047,
+      "truncated": 5
+    },
+    "B_qwen3_14b_jvh_core16": {
+      "n": 16,
+      "ok": 16,
+      "errors": 0,
+      "total_wall_s": 232.98,
+      "first_load_s": 0.033,
+      "avg_wall_s": 14.56,
+      "avg_prompt_tok_s": 217.62,
+      "avg_eval_tok_s": 3.49,
+      "total_eval_tokens": 718,
+      "peak_mem_used_mb": 13217,
+      "min_mem_avail_mb": 1544,
+      "max_swap_used_mb": 2031,
+      "truncated": 1
+    },
+    "C_jvh_35b_2bit_raw_before60": {
+      "n": 60,
+      "ok": 11,
+      "errors": 49,
+      "total_wall_s": 63.81,
+      "first_load_s": 9.103,
+      "avg_wall_s": 1.063,
+      "avg_prompt_tok_s": 48.06,
+      "avg_eval_tok_s": 14.79,
+      "total_eval_tokens": 664,
+      "peak_mem_used_mb": 14831,
+      "min_mem_avail_mb": 71,
+      "max_swap_used_mb": 2047,
+      "truncated": 4
+    },
+    "D_jvh_35b_2bit_jvh_after60": {
+      "n": 60,
+      "ok": 60,
+      "errors": 0,
+      "total_wall_s": 257.39,
+      "first_load_s": 8.661,
+      "avg_wall_s": 4.287,
+      "avg_prompt_tok_s": 345.17,
+      "avg_eval_tok_s": 15.41,
+      "total_eval_tokens": 3100,
+      "peak_mem_used_mb": 14099,
+      "min_mem_avail_mb": 679,
+      "max_swap_used_mb": 2047,
+      "truncated": 6
+    }
+  },
+  "note_on_missing_metrics": "Non-streaming Ollama /api/chat returns load_duration/prompt_eval_duration/eval_duration; TTFT and per-process CPU% are NOT directly measured in non-streaming HTTP mode."
+}

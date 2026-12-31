@@ -1,0 +1,75 @@
+{
+  "phase": 16,
+  "source_fingerprint": "112112f455c6f31c",
+  "frozen_clock_utc": "2026-05-15T12:00:00+00:00",
+  "frozen_timezone": "Asia/Kolkata",
+  "runtime_ms": 17.225,
+  "peak_memory_kb": 148.6,
+  "extra_llm_calls": 0,
+  "experiment_a_baseline": {
+    "calendar_accuracy": {
+      "num": 0,
+      "den": 12,
+      "pct": 0.0
+    },
+    "false_tool_trigger": {
+      "num": 6,
+      "den": 10,
+      "pct": 60.0
+    },
+    "ambiguity_clarification": {
+      "num": 0,
+      "den": 4,
+      "pct": 0.0
+    }
+  },
+  "experiment_b_deterministic": {
+    "calendar_accuracy": {
+      "num": 12,
+      "den": 12,
+      "pct": 100.0
+    },
+    "arithmetic_accuracy": {
+      "num": 10,
+      "den": 10,
+      "pct": 100.0
+    },
+    "temporal_lifecycle_accuracy": {
+      "num": 19,
+      "den": 20,
+      "pct": 95.0
+    },
+    "false_tool_trigger": {
+      "num": 0,
+      "den": 10,
+      "pct": 0.0
+    }
+  },
+  "experiment_c_with_ambiguity_clarification": {
+    "calendar_accuracy": {
+      "num": 12,
+      "den": 12,
+      "pct": 100.0
+    },
+    "arithmetic_accuracy": {
+      "num": 10,
+      "den": 10,
+      "pct": 100.0
+    },
+    "temporal_lifecycle_accuracy": {
+      "num": 19,
+      "den": 20,
+      "pct": 95.0
+    },
+    "false_tool_trigger": {
+      "num": 0,
+      "den": 10,
+      "pct": 0.0
+    },
+    "ambiguity_clarification": {
+      "num": 4,
+      "den": 4,
+      "pct": 100.0
+    }
+  }
+}

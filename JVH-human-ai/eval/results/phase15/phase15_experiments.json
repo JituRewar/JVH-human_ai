@@ -1,0 +1,381 @@
+{
+  "source_fingerprint": "17b61e7fe3a26481",
+  "num_ctx": 4096,
+  "rag_max_context_tokens": 900,
+  "token_count_source": "estimated",
+  "live_inference_status": "UNRUN_ENV_NO_OLLAMA_PKG",
+  "runtime_ms": 26.694,
+  "peak_traced_kb": 108.34,
+  "summary": {
+    "A": {
+      "avg_input_tokens_est": 1386.0,
+      "median_input_tokens_est": 883,
+      "p95_input_tokens_est": 3398,
+      "reduction_vs_A_pct": 0.0,
+      "overflow_count": 0,
+      "expected_retained": "8/8",
+      "forbidden_absent": "1/8",
+      "half_turn_count": 0
+    },
+    "B": {
+      "avg_input_tokens_est": 977.8,
+      "median_input_tokens_est": 605,
+      "p95_input_tokens_est": 2544,
+      "reduction_vs_A_pct": 29.5,
+      "overflow_count": 0,
+      "expected_retained": "8/8",
+      "forbidden_absent": "8/8",
+      "half_turn_count": 0
+    },
+    "C": {
+      "avg_input_tokens_est": 436.9,
+      "median_input_tokens_est": 406,
+      "p95_input_tokens_est": 1204,
+      "reduction_vs_A_pct": 68.5,
+      "overflow_count": 0,
+      "expected_retained": "8/8",
+      "forbidden_absent": "8/8",
+      "half_turn_count": 0
+    },
+    "D": {
+      "avg_input_tokens_est": 436.9,
+      "median_input_tokens_est": 406,
+      "p95_input_tokens_est": 1204,
+      "reduction_vs_A_pct": 68.5,
+      "overflow_count": 0,
+      "expected_retained": "8/8",
+      "forbidden_absent": "8/8",
+      "half_turn_count": 0
+    }
+  },
+  "per_scenario": {
+    "A": [
+      {
+        "id": "S01_greeting",
+        "category": "greeting",
+        "input_tokens_est": 872,
+        "effective_tokens_est": 1000,
+        "overflow": false,
+        "expected_retained": true,
+        "forbidden_absent": false,
+        "half_turn": false
+      },
+      {
+        "id": "S02_early_instruction",
+        "category": "contextual_followup",
+        "input_tokens_est": 2026,
+        "effective_tokens_est": 2474,
+        "overflow": false,
+        "expected_retained": true,
+        "forbidden_absent": false,
+        "half_turn": false
+      },
+      {
+        "id": "S03_dup_history",
+        "category": "bloated_history",
+        "input_tokens_est": 519,
+        "effective_tokens_est": 803,
+        "overflow": false,
+        "expected_retained": true,
+        "forbidden_absent": false,
+        "half_turn": false
+      },
+      {
+        "id": "S04_document_qa_diverse",
+        "category": "document_qa",
+        "input_tokens_est": 2458,
+        "effective_tokens_est": 2970,
+        "overflow": false,
+        "expected_retained": true,
+        "forbidden_absent": false,
+        "half_turn": false
+      },
+      {
+        "id": "S05_external_draft_privacy",
+        "category": "grammar_correction",
+        "input_tokens_est": 55,
+        "effective_tokens_est": 439,
+        "overflow": false,
+        "expected_retained": true,
+        "forbidden_absent": true,
+        "half_turn": false
+      },
+      {
+        "id": "S06_multilingual_hinglish",
+        "category": "multilingual",
+        "input_tokens_est": 883,
+        "effective_tokens_est": 1167,
+        "overflow": false,
+        "expected_retained": true,
+        "forbidden_absent": false,
+        "half_turn": false
+      },
+      {
+        "id": "S07_tool_request",
+        "category": "deterministic_tool",
+        "input_tokens_est": 877,
+        "effective_tokens_est": 1005,
+        "overflow": false,
+        "expected_retained": true,
+        "forbidden_absent": false,
+        "half_turn": false
+      },
+      {
+        "id": "S08_long_bloated_rag",
+        "category": "bloated_rag",
+        "input_tokens_est": 3398,
+        "effective_tokens_est": 3910,
+        "overflow": false,
+        "expected_retained": true,
+        "forbidden_absent": false,
+        "half_turn": false
+      }
+    ],
+    "B": [
+      {
+        "id": "S01_greeting",
+        "category": "greeting",
+        "input_tokens_est": 510,
+        "effective_tokens_est": 638,
+        "overflow": false,
+        "expected_retained": true,
+        "forbidden_absent": true,
+        "half_turn": false
+      },
+      {
+        "id": "S02_early_instruction",
+        "category": "contextual_followup",
+        "input_tokens_est": 1748,
+        "effective_tokens_est": 2196,
+        "overflow": false,
+        "expected_retained": true,
+        "forbidden_absent": true,
+        "half_turn": false
+      },
+      {
+        "id": "S03_dup_history",
+        "category": "bloated_history",
+        "input_tokens_est": 241,
+        "effective_tokens_est": 525,
+        "overflow": false,
+        "expected_retained": true,
+        "forbidden_absent": true,
+        "half_turn": false
+      },
+      {
+        "id": "S04_document_qa_diverse",
+        "category": "document_qa",
+        "input_tokens_est": 1604,
+        "effective_tokens_est": 2116,
+        "overflow": false,
+        "expected_retained": true,
+        "forbidden_absent": true,
+        "half_turn": false
+      },
+      {
+        "id": "S05_external_draft_privacy",
+        "category": "grammar_correction",
+        "input_tokens_est": 55,
+        "effective_tokens_est": 439,
+        "overflow": false,
+        "expected_retained": true,
+        "forbidden_absent": true,
+        "half_turn": false
+      },
+      {
+        "id": "S06_multilingual_hinglish",
+        "category": "multilingual",
+        "input_tokens_est": 605,
+        "effective_tokens_est": 889,
+        "overflow": false,
+        "expected_retained": true,
+        "forbidden_absent": true,
+        "half_turn": false
+      },
+      {
+        "id": "S07_tool_request",
+        "category": "deterministic_tool",
+        "input_tokens_est": 515,
+        "effective_tokens_est": 643,
+        "overflow": false,
+        "expected_retained": true,
+        "forbidden_absent": true,
+        "half_turn": false
+      },
+      {
+        "id": "S08_long_bloated_rag",
+        "category": "bloated_rag",
+        "input_tokens_est": 2544,
+        "effective_tokens_est": 3056,
+        "overflow": false,
+        "expected_retained": true,
+        "forbidden_absent": true,
+        "half_turn": false
+      }
+    ],
+    "C": [
+      {
+        "id": "S01_greeting",
+        "category": "greeting",
+        "input_tokens_est": 36,
+        "effective_tokens_est": 164,
+        "overflow": false,
+        "expected_retained": true,
+        "forbidden_absent": true,
+        "half_turn": false
+      },
+      {
+        "id": "S02_early_instruction",
+        "category": "contextual_followup",
+        "input_tokens_est": 438,
+        "effective_tokens_est": 886,
+        "overflow": false,
+        "expected_retained": true,
+        "forbidden_absent": true,
+        "half_turn": false
+      },
+      {
+        "id": "S03_dup_history",
+        "category": "bloated_history",
+        "input_tokens_est": 119,
+        "effective_tokens_est": 403,
+        "overflow": false,
+        "expected_retained": true,
+        "forbidden_absent": true,
+        "half_turn": false
+      },
+      {
+        "id": "S04_document_qa_diverse",
+        "category": "document_qa",
+        "input_tokens_est": 1204,
+        "effective_tokens_est": 1716,
+        "overflow": false,
+        "expected_retained": true,
+        "forbidden_absent": true,
+        "half_turn": false
+      },
+      {
+        "id": "S05_external_draft_privacy",
+        "category": "grammar_correction",
+        "input_tokens_est": 55,
+        "effective_tokens_est": 439,
+        "overflow": false,
+        "expected_retained": true,
+        "forbidden_absent": true,
+        "half_turn": false
+      },
+      {
+        "id": "S06_multilingual_hinglish",
+        "category": "multilingual",
+        "input_tokens_est": 406,
+        "effective_tokens_est": 690,
+        "overflow": false,
+        "expected_retained": true,
+        "forbidden_absent": true,
+        "half_turn": false
+      },
+      {
+        "id": "S07_tool_request",
+        "category": "deterministic_tool",
+        "input_tokens_est": 41,
+        "effective_tokens_est": 169,
+        "overflow": false,
+        "expected_retained": true,
+        "forbidden_absent": true,
+        "half_turn": false
+      },
+      {
+        "id": "S08_long_bloated_rag",
+        "category": "bloated_rag",
+        "input_tokens_est": 1196,
+        "effective_tokens_est": 1708,
+        "overflow": false,
+        "expected_retained": true,
+        "forbidden_absent": true,
+        "half_turn": false
+      }
+    ],
+    "D": [
+      {
+        "id": "S01_greeting",
+        "category": "greeting",
+        "input_tokens_est": 36,
+        "effective_tokens_est": 164,
+        "overflow": false,
+        "expected_retained": true,
+        "forbidden_absent": true,
+        "half_turn": false
+      },
+      {
+        "id": "S02_early_instruction",
+        "category": "contextual_followup",
+        "input_tokens_est": 438,
+        "effective_tokens_est": 886,
+        "overflow": false,
+        "expected_retained": true,
+        "forbidden_absent": true,
+        "half_turn": false
+      },
+      {
+        "id": "S03_dup_history",
+        "category": "bloated_history",
+        "input_tokens_est": 119,
+        "effective_tokens_est": 403,
+        "overflow": false,
+        "expected_retained": true,
+        "forbidden_absent": true,
+        "half_turn": false
+      },
+      {
+        "id": "S04_document_qa_diverse",
+        "category": "document_qa",
+        "input_tokens_est": 1204,
+        "effective_tokens_est": 1716,
+        "overflow": false,
+        "expected_retained": true,
+        "forbidden_absent": true,
+        "half_turn": false
+      },
+      {
+        "id": "S05_external_draft_privacy",
+        "category": "grammar_correction",
+        "input_tokens_est": 55,
+        "effective_tokens_est": 439,
+        "overflow": false,
+        "expected_retained": true,
+        "forbidden_absent": true,
+        "half_turn": false
+      },
+      {
+        "id": "S06_multilingual_hinglish",
+        "category": "multilingual",
+        "input_tokens_est": 406,
+        "effective_tokens_est": 690,
+        "overflow": false,
+        "expected_retained": true,
+        "forbidden_absent": true,
+        "half_turn": false
+      },
+      {
+        "id": "S07_tool_request",
+        "category": "deterministic_tool",
+        "input_tokens_est": 41,
+        "effective_tokens_est": 169,
+        "overflow": false,
+        "expected_retained": true,
+        "forbidden_absent": true,
+        "half_turn": false
+      },
+      {
+        "id": "S08_long_bloated_rag",
+        "category": "bloated_rag",
+        "input_tokens_est": 1196,
+        "effective_tokens_est": 1708,
+        "overflow": false,
+        "expected_retained": true,
+        "forbidden_absent": true,
+        "half_turn": false
+      }
+    ]
+  }
+}
