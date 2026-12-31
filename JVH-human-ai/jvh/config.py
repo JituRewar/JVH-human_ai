@@ -37,6 +37,7 @@ MODE_BUDGETS: dict[str, tuple[int, float]] = {
     "acknowledgment": (64, 0.4),
     "emotional_grief": (160, 0.3),
     "emotional_listen": (140, 0.35),
+    "emotional_safety": (180, 0.2),
     "ambiguous": (100, 0.3),
     "casual": (220, 0.45),
     "advice": (384, 0.35),

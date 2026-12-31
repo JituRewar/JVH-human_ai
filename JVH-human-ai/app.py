@@ -10,7 +10,8 @@ import streamlit as st
 
 from continuation import ContinuationState
 from jvh.contracts import ConversationRequest
-from jvh.memory import MemoryConsentError, MemoryScope
+from jvh.memory import DeletionRequest, DeletionScope, MemoryConsentError, MemoryScope
+from jvh.pipeline import scrub_history_for_forgotten
 from rag import _get_pipeline, compute_hash, handle_request, process_and_index_pdf
 
 st.set_page_config(
@@ -72,6 +73,24 @@ if "conversation_id" not in st.session_state:
 if "memory_consent" not in st.session_state:
     st.session_state["memory_consent"] = False
 
+
+def _reset_document_session(new_book_hash: str | None, *, new_book_info: dict | None = None) -> None:
+    """Unified, symmetric document-switch reset so history, conversation_id, dialogue state & continuation stay scoped."""
+    old_book_hash = st.session_state.get("active_book_hash")
+    old_conv_id = st.session_state.get("conversation_id")
+    uid = st.session_state.get("session_user_id", "")
+    pid = st.session_state.get("session_profile_id", "")
+    if old_book_hash and old_book_hash != new_book_hash and uid and pid:
+        pipe_inst = _get_pipeline()
+        pipe_inst.notify_document_removed(uid, pid, old_book_hash, new_doc_id=new_book_hash)
+        if old_conv_id:
+            pipe_inst.reset_dialogue_session(uid, pid, old_conv_id)
+    st.session_state["active_book_hash"] = new_book_hash
+    st.session_state["active_book_info"] = new_book_info
+    st.session_state["messages"] = []
+    st.session_state["conversation_id"] = f"conv_{uuid.uuid4().hex[:12]}"
+    st.session_state["cont_state"].reset(active_doc_id=new_book_hash)
+
 with st.sidebar:
     st.subheader("Chat Controls")
 
@@ -108,11 +127,8 @@ with st.sidebar:
 
             try:
                 info = process_and_index_pdf(pdf_bytes, uploaded.name, progress_cb=on_progress)
-                st.session_state["active_book_hash"] = info["book_hash"]
-                st.session_state["active_book_info"] = info
+                _reset_document_session(info["book_hash"], new_book_info=info)
                 st.session_state["chat_mode"] = "PDF Chat"
-                st.session_state["messages"] = []
-                st.session_state["cont_state"].reset(active_doc_id=info["book_hash"])
                 bar.empty()
                 status.empty()
                 st.success(
@@ -141,16 +157,15 @@ with st.sidebar:
         st.session_state["book_style"] = book_style
 
         if st.button("Remove PDF", use_container_width=True):
-            st.session_state["active_book_hash"] = None
-            st.session_state["active_book_info"] = None
+            _reset_document_session(None, new_book_info=None)
             st.session_state["chat_mode"] = "Normal Chat"
-            st.session_state["cont_state"].reset(active_doc_id=None)
             st.session_state["uploader_key"] += 1
             st.rerun()
 
     st.divider()
-    with st.expander("Memory (Opt-in)", expanded=False):
-        mem_store = _get_pipeline().memory
+    with st.expander("Privacy & Memory (Opt-in)", expanded=False):
+        pipe_inst = _get_pipeline()
+        mem_store = pipe_inst.memory
         ui_scope = MemoryScope(
             user_id=st.session_state["session_user_id"],
             profile_id=st.session_state["session_profile_id"],
@@ -160,7 +175,7 @@ with st.sidebar:
         persist = st.checkbox(
             "Save preferences on this device",
             value=cur_consent.allow_facts,
-            help="Off by default (session-only). When on, confirmed preferences stay local in the authoritative SQLite store.",
+            help="Off by default (session-only). Turning off stops future saves without deleting existing records.",
         )
         if persist != cur_consent.allow_facts:
             mem_store.set_consent(
@@ -169,6 +184,28 @@ with st.sidebar:
                 allow_checkpoints=persist,
             )
         st.session_state["memory_consent"] = persist
+
+        # User-controlled retention policy (enforced in authoritative SQLite store)
+        cur_ret = mem_store.get_retention_policy(ui_scope)
+        ret_labels = ["Keep until forgotten", "7 days", "30 days", "90 days"]
+        ret_map = {"Keep until forgotten": None, "7 days": 7, "30 days": 30, "90 days": 90}
+        inv_map = {v: k for k, v in ret_map.items()}
+        cur_ret_label = inv_map.get(cur_ret.fact_ttl_days, "Keep until forgotten")
+        chosen_ret = st.selectbox(
+            "Memory retention",
+            ret_labels,
+            index=ret_labels.index(cur_ret_label),
+            help="How long saved facts and checkpoints are kept before expiration purge.",
+        )
+        desired_days = ret_map[chosen_ret]
+        if desired_days != cur_ret.fact_ttl_days:
+            mem_store.set_retention_policy(
+                ui_scope,
+                fact_ttl_days=desired_days,
+                checkpoint_ttl_days=desired_days,
+            )
+            mem_store.enforce_retention(ui_scope)
+
         saved_mems = {}
         if persist:
             try:
@@ -185,20 +222,77 @@ with st.sidebar:
                 col_a, col_b = st.columns([3, 1])
                 col_a.caption(f"**{k}:** {v}")
                 if col_b.button("✕", key=f"forget_{k}"):
-                    mem_store.forget(ui_scope.user_id, ui_scope.profile_id, k)
+                    del_res = mem_store.execute_deletion(
+                        DeletionRequest(
+                            user_id=ui_scope.user_id,
+                            profile_id=ui_scope.profile_id,
+                            scope=DeletionScope.FACT,
+                            target_keys=(k,),
+                            confirmed=True,
+                            authenticated_user_id=ui_scope.user_id,
+                        )
+                    )
+                    pipe_inst.notify_deletion(ui_scope.user_id, ui_scope.profile_id, del_res)
+                    if del_res.ephemeral_redaction_tokens:
+                        scrubbed, _ = scrub_history_for_forgotten(
+                            st.session_state["messages"], del_res.ephemeral_redaction_tokens
+                        )
+                        st.session_state["messages"] = scrubbed
                     st.rerun()
         else:
             st.caption("No confirmed facts saved yet." if persist else "Session-only mode (persistent memory disabled).")
-        if st.button("Forget all memory", use_container_width=True):
-            mem_store.forget_all(ui_scope.user_id, ui_scope.profile_id)
+
+        confirm_wipe = st.checkbox(
+            "Confirm deleting all saved memories",
+            value=False,
+            key="confirm_forget_all",
+            help="Does not delete unmanaged external backups.",
+        )
+        if st.button("Forget all memory", use_container_width=True, disabled=not confirm_wipe):
+            del_res = mem_store.execute_deletion(
+                DeletionRequest(
+                    user_id=ui_scope.user_id,
+                    profile_id=ui_scope.profile_id,
+                    scope=DeletionScope.ALL_MEMORIES,
+                    confirmed=True,
+                    authenticated_user_id=ui_scope.user_id,
+                )
+            )
+            pipe_inst.notify_deletion(
+                ui_scope.user_id, ui_scope.profile_id, del_res, clear_all=True
+            )
             mem_store.set_consent(ui_scope, allow_facts=False, allow_checkpoints=False, allow_messages=False)
             st.session_state["memory_consent"] = False
             st.session_state["messages"] = []
             st.session_state["cont_state"].reset(active_doc_id=st.session_state.get("active_book_hash"))
             st.rerun()
 
+        if st.button("Delete saved conversation", use_container_width=True):
+            mem_store.execute_deletion(
+                DeletionRequest(
+                    user_id=ui_scope.user_id,
+                    profile_id=ui_scope.profile_id,
+                    scope=DeletionScope.CONVERSATION,
+                    conversation_id=ui_scope.conversation_id,
+                    confirmed=True,
+                    authenticated_user_id=ui_scope.user_id,
+                )
+            )
+            pipe_inst.reset_dialogue_session(
+                ui_scope.user_id, ui_scope.profile_id, ui_scope.conversation_id
+            )
+            st.session_state["messages"] = []
+            st.session_state["conversation_id"] = f"conv_{uuid.uuid4().hex[:12]}"
+            st.session_state["cont_state"].reset(active_doc_id=st.session_state.get("active_book_hash"))
+            st.rerun()
+
     st.divider()
     if st.button("Clear chat", use_container_width=True):
+        _get_pipeline().reset_dialogue_session(
+            st.session_state["session_user_id"],
+            st.session_state["session_profile_id"],
+            st.session_state["conversation_id"],
+        )
         st.session_state["messages"] = []
         st.session_state["cont_state"].reset(active_doc_id=st.session_state["active_book_hash"])
         st.rerun()
@@ -279,12 +373,9 @@ if submission:
 
                 try:
                     info = process_and_index_pdf(pdf_bytes, pdf_file.name, progress_cb=_chat_progress)
-                    st.session_state["active_book_hash"] = info["book_hash"]
-                    st.session_state["active_book_info"] = info
-                    st.session_state["chat_mode"] = "PDF Chat"
+                    _reset_document_session(info["book_hash"], new_book_info=info)
                     st.session_state["messages"] = []
-                    st.session_state["conversation_id"] = f"conv_{uuid.uuid4().hex[:12]}"
-                    st.session_state["cont_state"].reset(active_doc_id=info["book_hash"])
+                    st.session_state["chat_mode"] = "PDF Chat"
                     use_pdf = True
                     bar.empty()
                     status_box.update(

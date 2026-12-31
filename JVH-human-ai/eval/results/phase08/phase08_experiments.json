@@ -1,0 +1,39 @@
+{
+  "phase": "08",
+  "timestamp_utc": "2026-12-30T19:52:10Z",
+  "experiments": {
+    "A_stateless_history": {
+      "scenarios_total": 16,
+      "scenarios_passed": 0,
+      "accuracy": 0.0,
+      "extra_llm_calls_per_turn": 0,
+      "has_task_lifecycle": false,
+      "has_cas_concurrency": false,
+      "has_deletion_invalidation": false,
+      "details": {
+        "continue_empty_route": "casual",
+        "return_prev_topic_route": "casual",
+        "hinglish_resume_route": "casual",
+        "ambiguous_why_route": "general_knowledge"
+      }
+    },
+    "B_typed_deterministic_state": {
+      "scenarios_total": 16,
+      "scenarios_passed": 16,
+      "accuracy": 1.0,
+      "extra_llm_calls_per_turn": 0,
+      "state_suite_total_ms": 1.097,
+      "avg_pipeline_turn_ms_fake_llm": 1.741,
+      "has_task_lifecycle": true,
+      "has_cas_concurrency": true,
+      "has_deletion_invalidation": true,
+      "selected": true
+    },
+    "C_model_assisted_classification": {
+      "status": "REJECTED_FOR_DEFAULT_CPU_RUNTIME",
+      "reason": "Adds an extra qwen3:1.7b CPU inference call on ambiguous turns (multi-second latency penalty on CPU), and model classifications cannot directly authorize persistent writes, external tools, or deletions without deterministic validation.",
+      "extra_llm_calls_per_ambiguous_turn": 1,
+      "selected": false
+    }
+  }
+}

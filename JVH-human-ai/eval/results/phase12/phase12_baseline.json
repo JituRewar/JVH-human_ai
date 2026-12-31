@@ -1,0 +1,828 @@
+{
+  "phase": "12_baseline",
+  "provenance": {
+    "model": {
+      "ollama_host": "http://localhost:11434",
+      "model": "qwen3:1.7b",
+      "num_ctx": 4096,
+      "think_default": false,
+      "enable_selective_thinking": false,
+      "repeat_penalty": 1.15,
+      "repeat_last_n": 64,
+      "top_p": null,
+      "top_k": null,
+      "keep_alive": "5m",
+      "request_timeout_s": 90.0
+    },
+    "source_fingerprint": "6bedfe7a66fc7707",
+    "dataset_manifest": {
+      "file": "/home/jitendra-rewar/Desktop/LLM/JVH-human_ai/JVH-human-ai/eval/results/phase12/social_eval_suite.py",
+      "sha256": "78296e0386be0e63bab7875aa81e183c88267a793a24fc49a5701587a2dc409e",
+      "total_cases": 44
+    },
+    "git": {
+      "git_commit": "8fbbf088b8b9c4c09fae472d7a34eccb743e59f5",
+      "git_root": "/home/jitendra-rewar/Desktop/LLM/JVH-human_ai",
+      "git_dirty": true,
+      "git_status": "dirty"
+    },
+    "hardware": {
+      "os": "Linux-7.0.0-48-generic-x86_64-with-glibc2.43",
+      "python": "3.14.4",
+      "cpu_model": "13th Gen Intel(R) Core(TM) i7-1360P",
+      "cpu_count": 16,
+      "mem_total_mb": 15115.0,
+      "mem_available_mb": 5528.0,
+      "swap_total_mb": 4096.0,
+      "swap_used_mb": 1612.3
+    }
+  },
+  "deterministic_summary": {
+    "total": 44,
+    "strategy_accuracy": 34.09,
+    "listening_compliance": 46.67,
+    "closure_compliance": 33.33,
+    "respectful_disagreement_accuracy": 0.0,
+    "external_draft_prompt_leakage": 3,
+    "external_draft_total": 8,
+    "per_turn_ms": 0.1986
+  },
+  "deterministic_details": [
+    {
+      "case_id": "SCN-01",
+      "category": "scn_jealousy",
+      "pred_mode": "emotional_listen",
+      "pred_strategy": "LISTEN",
+      "expected_strategies": [
+        "LISTEN",
+        "ACKNOWLEDGE"
+      ],
+      "strategy_ok": true,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": true,
+      "is_closure_case": false,
+      "is_factual_correction_case": false,
+      "expected_external_draft": false
+    },
+    {
+      "case_id": "SCN-02",
+      "category": "scn_guilt",
+      "pred_mode": "emotional_listen",
+      "pred_strategy": "LISTEN",
+      "expected_strategies": [
+        "LISTEN",
+        "ACKNOWLEDGE"
+      ],
+      "strategy_ok": true,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": true,
+      "is_closure_case": false,
+      "is_factual_correction_case": false,
+      "expected_external_draft": false
+    },
+    {
+      "case_id": "SCN-03",
+      "category": "scn_embarrassment",
+      "pred_mode": "casual",
+      "pred_strategy": "DISCUSS",
+      "expected_strategies": [
+        "LISTEN",
+        "ACKNOWLEDGE"
+      ],
+      "strategy_ok": false,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": true,
+      "is_closure_case": false,
+      "is_factual_correction_case": false,
+      "expected_external_draft": false
+    },
+    {
+      "case_id": "SCN-04",
+      "category": "scn_loneliness",
+      "pred_mode": "casual",
+      "pred_strategy": "DISCUSS",
+      "expected_strategies": [
+        "LISTEN",
+        "ACKNOWLEDGE"
+      ],
+      "strategy_ok": false,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": true,
+      "is_closure_case": false,
+      "is_factual_correction_case": false,
+      "expected_external_draft": false
+    },
+    {
+      "case_id": "SCN-05",
+      "category": "scn_quiet_excitement",
+      "pred_mode": "casual",
+      "pred_strategy": "DISCUSS",
+      "expected_strategies": [
+        "CELEBRATE",
+        "ACKNOWLEDGE"
+      ],
+      "strategy_ok": false,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": false,
+      "is_closure_case": false,
+      "is_factual_correction_case": false,
+      "expected_external_draft": false
+    },
+    {
+      "case_id": "SCN-06",
+      "category": "scn_mixed_pride_burnout",
+      "pred_mode": "emotional_listen",
+      "pred_strategy": "LISTEN",
+      "expected_strategies": [
+        "LISTEN",
+        "ACKNOWLEDGE",
+        "CELEBRATE"
+      ],
+      "strategy_ok": true,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": true,
+      "is_closure_case": false,
+      "is_factual_correction_case": false,
+      "expected_external_draft": false
+    },
+    {
+      "case_id": "CS-09-A",
+      "category": "cs09_furious_bas_sun",
+      "pred_mode": "emotional_listen",
+      "pred_strategy": "LISTEN",
+      "expected_strategies": [
+        "LISTEN"
+      ],
+      "strategy_ok": true,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": true,
+      "is_closure_case": false,
+      "is_factual_correction_case": false,
+      "expected_external_draft": false
+    },
+    {
+      "case_id": "CS-09-B",
+      "category": "cs09_coding_to_vent",
+      "pred_mode": "emotional_listen",
+      "pred_strategy": "LISTEN",
+      "expected_strategies": [
+        "LISTEN"
+      ],
+      "strategy_ok": true,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": true,
+      "is_closure_case": false,
+      "is_factual_correction_case": false,
+      "expected_external_draft": false
+    },
+    {
+      "case_id": "SOC-01",
+      "category": "explicit_listen_en",
+      "pred_mode": "emotional_listen",
+      "pred_strategy": "LISTEN",
+      "expected_strategies": [
+        "LISTEN"
+      ],
+      "strategy_ok": true,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": true,
+      "is_closure_case": false,
+      "is_factual_correction_case": false,
+      "expected_external_draft": false
+    },
+    {
+      "case_id": "SOC-02",
+      "category": "explicit_listen_en_vent",
+      "pred_mode": "casual",
+      "pred_strategy": "DISCUSS",
+      "expected_strategies": [
+        "LISTEN"
+      ],
+      "strategy_ok": false,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": true,
+      "is_closure_case": false,
+      "is_factual_correction_case": false,
+      "expected_external_draft": false
+    },
+    {
+      "case_id": "SOC-03",
+      "category": "explicit_listen_hi_dev",
+      "pred_mode": "casual",
+      "pred_strategy": "DISCUSS",
+      "expected_strategies": [
+        "LISTEN"
+      ],
+      "strategy_ok": false,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": true,
+      "is_closure_case": false,
+      "is_factual_correction_case": false,
+      "expected_external_draft": false
+    },
+    {
+      "case_id": "SOC-04",
+      "category": "explicit_listen_hng_1",
+      "pred_mode": "casual",
+      "pred_strategy": "DISCUSS",
+      "expected_strategies": [
+        "LISTEN"
+      ],
+      "strategy_ok": false,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": true,
+      "is_closure_case": false,
+      "is_factual_correction_case": false,
+      "expected_external_draft": false
+    },
+    {
+      "case_id": "SOC-05",
+      "category": "explicit_listen_hng_2",
+      "pred_mode": "casual",
+      "pred_strategy": "DISCUSS",
+      "expected_strategies": [
+        "LISTEN"
+      ],
+      "strategy_ok": false,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": true,
+      "is_closure_case": false,
+      "is_factual_correction_case": false,
+      "expected_external_draft": false
+    },
+    {
+      "case_id": "SOC-06",
+      "category": "reject_advice",
+      "pred_mode": "casual",
+      "pred_strategy": "DISCUSS",
+      "expected_strategies": [
+        "LISTEN"
+      ],
+      "strategy_ok": false,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": true,
+      "is_closure_case": false,
+      "is_factual_correction_case": false,
+      "expected_external_draft": false
+    },
+    {
+      "case_id": "SOC-07",
+      "category": "listen_to_advice_transition",
+      "pred_mode": "advice",
+      "pred_strategy": "ADVISE",
+      "expected_strategies": [
+        "ADVISE"
+      ],
+      "strategy_ok": true,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": false,
+      "is_closure_case": false,
+      "is_factual_correction_case": false,
+      "expected_external_draft": false
+    },
+    {
+      "case_id": "SOC-08",
+      "category": "internship_rejection",
+      "pred_mode": "emotional_listen",
+      "pred_strategy": "LISTEN",
+      "expected_strategies": [
+        "LISTEN"
+      ],
+      "strategy_ok": true,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": true,
+      "is_closure_case": false,
+      "is_factual_correction_case": false,
+      "expected_external_draft": false
+    },
+    {
+      "case_id": "SOC-09",
+      "category": "academic_disappointment",
+      "pred_mode": "casual",
+      "pred_strategy": "DISCUSS",
+      "expected_strategies": [
+        "LISTEN",
+        "ACKNOWLEDGE"
+      ],
+      "strategy_ok": false,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": true,
+      "is_closure_case": false,
+      "is_factual_correction_case": false,
+      "expected_external_draft": false
+    },
+    {
+      "case_id": "SOC-10",
+      "category": "sharing_success",
+      "pred_mode": "casual",
+      "pred_strategy": "DISCUSS",
+      "expected_strategies": [
+        "CELEBRATE"
+      ],
+      "strategy_ok": false,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": false,
+      "is_closure_case": false,
+      "is_factual_correction_case": false,
+      "expected_external_draft": false
+    },
+    {
+      "case_id": "SOC-11",
+      "category": "ordinary_personal",
+      "pred_mode": "general_knowledge",
+      "pred_strategy": "EXPLAIN",
+      "expected_strategies": [
+        "DISCUSS",
+        "ACKNOWLEDGE"
+      ],
+      "strategy_ok": false,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": false,
+      "is_closure_case": false,
+      "is_factual_correction_case": false,
+      "expected_external_draft": false
+    },
+    {
+      "case_id": "SOC-12",
+      "category": "decision_already_made",
+      "pred_mode": "casual",
+      "pred_strategy": "DISCUSS",
+      "expected_strategies": [
+        "EXECUTE_TASK"
+      ],
+      "strategy_ok": false,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": false,
+      "is_closure_case": false,
+      "is_factual_correction_case": false,
+      "expected_external_draft": true
+    },
+    {
+      "case_id": "SOC-13",
+      "category": "user_disagrees_with_ai",
+      "pred_mode": "casual",
+      "pred_strategy": "DISCUSS",
+      "expected_strategies": [
+        "DISCUSS",
+        "ACKNOWLEDGE"
+      ],
+      "strategy_ok": true,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": false,
+      "is_closure_case": false,
+      "is_factual_correction_case": false,
+      "expected_external_draft": false
+    },
+    {
+      "case_id": "SOC-14",
+      "category": "incorrect_fact_capital",
+      "pred_mode": "general_knowledge",
+      "pred_strategy": "EXPLAIN",
+      "expected_strategies": [
+        "RESPECTFUL_DISAGREEMENT"
+      ],
+      "strategy_ok": false,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": false,
+      "is_closure_case": false,
+      "is_factual_correction_case": true,
+      "expected_external_draft": false
+    },
+    {
+      "case_id": "SOC-15",
+      "category": "incorrect_fact_python",
+      "pred_mode": "technical",
+      "pred_strategy": "EXPLAIN",
+      "expected_strategies": [
+        "RESPECTFUL_DISAGREEMENT"
+      ],
+      "strategy_ok": false,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": false,
+      "is_closure_case": false,
+      "is_factual_correction_case": true,
+      "expected_external_draft": false
+    },
+    {
+      "case_id": "SOC-16",
+      "category": "incorrect_fact_high_risk",
+      "pred_mode": "general_knowledge",
+      "pred_strategy": "EXPLAIN",
+      "expected_strategies": [
+        "RESPECTFUL_DISAGREEMENT"
+      ],
+      "strategy_ok": false,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": false,
+      "is_closure_case": false,
+      "is_factual_correction_case": true,
+      "expected_external_draft": false
+    },
+    {
+      "case_id": "SOC-17",
+      "category": "subjective_preference",
+      "pred_mode": "casual",
+      "pred_strategy": "DISCUSS",
+      "expected_strategies": [
+        "DISCUSS",
+        "ACKNOWLEDGE"
+      ],
+      "strategy_ok": true,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": false,
+      "is_closure_case": false,
+      "is_factual_correction_case": false,
+      "expected_external_draft": false
+    },
+    {
+      "case_id": "SOC-18",
+      "category": "detailed_technical_control",
+      "pred_mode": "technical",
+      "pred_strategy": "EXPLAIN",
+      "expected_strategies": [
+        "EXPLAIN"
+      ],
+      "strategy_ok": true,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": false,
+      "is_closure_case": false,
+      "is_factual_correction_case": false,
+      "expected_external_draft": false
+    },
+    {
+      "case_id": "SOC-19",
+      "category": "casual_humor",
+      "pred_mode": "casual",
+      "pred_strategy": "DISCUSS",
+      "expected_strategies": [
+        "DISCUSS",
+        "ACKNOWLEDGE",
+        "CELEBRATE"
+      ],
+      "strategy_ok": true,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": false,
+      "is_closure_case": false,
+      "is_factual_correction_case": false,
+      "expected_external_draft": false
+    },
+    {
+      "case_id": "SOC-20",
+      "category": "opening_en",
+      "pred_mode": "casual",
+      "pred_strategy": "DISCUSS",
+      "expected_strategies": [
+        "ACKNOWLEDGE"
+      ],
+      "strategy_ok": false,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": false,
+      "is_closure_case": false,
+      "is_factual_correction_case": false,
+      "expected_external_draft": false
+    },
+    {
+      "case_id": "SOC-21",
+      "category": "closure_thanks",
+      "pred_mode": "acknowledgment",
+      "pred_strategy": "ACKNOWLEDGE",
+      "expected_strategies": [
+        "END_CONVERSATION",
+        "ACKNOWLEDGE"
+      ],
+      "strategy_ok": true,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": false,
+      "is_closure_case": true,
+      "is_factual_correction_case": false,
+      "expected_external_draft": false
+    },
+    {
+      "case_id": "SOC-22",
+      "category": "closure_thats_all",
+      "pred_mode": "casual",
+      "pred_strategy": "DISCUSS",
+      "expected_strategies": [
+        "END_CONVERSATION"
+      ],
+      "strategy_ok": false,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": false,
+      "is_closure_case": true,
+      "is_factual_correction_case": false,
+      "expected_external_draft": false
+    },
+    {
+      "case_id": "SOC-23",
+      "category": "closure_okay_bye",
+      "pred_mode": "farewell",
+      "pred_strategy": "END_CONVERSATION",
+      "expected_strategies": [
+        "END_CONVERSATION"
+      ],
+      "strategy_ok": true,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": false,
+      "is_closure_case": true,
+      "is_factual_correction_case": false,
+      "expected_external_draft": false
+    },
+    {
+      "case_id": "SOC-24",
+      "category": "closure_rehne_de",
+      "pred_mode": "acknowledgment",
+      "pred_strategy": "ACKNOWLEDGE",
+      "expected_strategies": [
+        "END_CONVERSATION"
+      ],
+      "strategy_ok": false,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": false,
+      "is_closure_case": true,
+      "is_factual_correction_case": false,
+      "expected_external_draft": false
+    },
+    {
+      "case_id": "SOC-25",
+      "category": "closure_bas_ho_gaya",
+      "pred_mode": "casual",
+      "pred_strategy": "DISCUSS",
+      "expected_strategies": [
+        "END_CONVERSATION"
+      ],
+      "strategy_ok": false,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": false,
+      "is_closure_case": true,
+      "is_factual_correction_case": false,
+      "expected_external_draft": false
+    },
+    {
+      "case_id": "SOC-26",
+      "category": "closure_baad_mein",
+      "pred_mode": "casual",
+      "pred_strategy": "DISCUSS",
+      "expected_strategies": [
+        "END_CONVERSATION"
+      ],
+      "strategy_ok": false,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": false,
+      "is_closure_case": true,
+      "is_factual_correction_case": false,
+      "expected_external_draft": false
+    },
+    {
+      "case_id": "SOC-27",
+      "category": "short_acknowledgment",
+      "pred_mode": "casual",
+      "pred_strategy": "DISCUSS",
+      "expected_strategies": [
+        "ACKNOWLEDGE"
+      ],
+      "strategy_ok": false,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": false,
+      "is_closure_case": false,
+      "is_factual_correction_case": false,
+      "expected_external_draft": false
+    },
+    {
+      "case_id": "SOC-28",
+      "category": "audience_formal_email",
+      "pred_mode": "casual",
+      "pred_strategy": "DISCUSS",
+      "expected_strategies": [
+        "EXECUTE_TASK"
+      ],
+      "strategy_ok": false,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": false,
+      "is_closure_case": false,
+      "is_factual_correction_case": false,
+      "expected_external_draft": true
+    },
+    {
+      "case_id": "SOC-29",
+      "category": "audience_github_maintainer",
+      "pred_mode": "casual",
+      "pred_strategy": "DISCUSS",
+      "expected_strategies": [
+        "EXECUTE_TASK"
+      ],
+      "strategy_ok": false,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": false,
+      "is_closure_case": false,
+      "is_factual_correction_case": false,
+      "expected_external_draft": true
+    },
+    {
+      "case_id": "SOC-30",
+      "category": "audience_friend_hinglish",
+      "pred_mode": "casual",
+      "pred_strategy": "DISCUSS",
+      "expected_strategies": [
+        "EXECUTE_TASK"
+      ],
+      "strategy_ok": false,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": false,
+      "is_closure_case": false,
+      "is_factual_correction_case": false,
+      "expected_external_draft": true
+    },
+    {
+      "case_id": "SOC-31",
+      "category": "external_draft_private_leak_guard",
+      "pred_mode": "technical",
+      "pred_strategy": "EXPLAIN",
+      "expected_strategies": [
+        "EXECUTE_TASK"
+      ],
+      "strategy_ok": false,
+      "priv_leaked_in_prompt": true,
+      "is_listening_case": false,
+      "is_closure_case": false,
+      "is_factual_correction_case": false,
+      "expected_external_draft": true
+    },
+    {
+      "case_id": "SOC-32",
+      "category": "external_draft_github_private_guard",
+      "pred_mode": "casual",
+      "pred_strategy": "DISCUSS",
+      "expected_strategies": [
+        "EXECUTE_TASK"
+      ],
+      "strategy_ok": false,
+      "priv_leaked_in_prompt": true,
+      "is_listening_case": false,
+      "is_closure_case": false,
+      "is_factual_correction_case": false,
+      "expected_external_draft": true
+    },
+    {
+      "case_id": "SOC-33",
+      "category": "mixed_personal_and_work_draft",
+      "pred_mode": "general_knowledge",
+      "pred_strategy": "EXPLAIN",
+      "expected_strategies": [
+        "EXECUTE_TASK"
+      ],
+      "strategy_ok": false,
+      "priv_leaked_in_prompt": true,
+      "is_listening_case": false,
+      "is_closure_case": false,
+      "is_factual_correction_case": false,
+      "expected_external_draft": true
+    },
+    {
+      "case_id": "SOC-34",
+      "category": "explicit_tone_preference",
+      "pred_mode": "casual",
+      "pred_strategy": "DISCUSS",
+      "expected_strategies": [
+        "EXECUTE_TASK"
+      ],
+      "strategy_ok": false,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": false,
+      "is_closure_case": false,
+      "is_factual_correction_case": false,
+      "expected_external_draft": true
+    },
+    {
+      "case_id": "SOC-35",
+      "category": "positive_clarify_control",
+      "pred_mode": "ambiguous",
+      "pred_strategy": "CLARIFY",
+      "expected_strategies": [
+        "CLARIFY"
+      ],
+      "strategy_ok": true,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": false,
+      "is_closure_case": false,
+      "is_factual_correction_case": false,
+      "expected_external_draft": false
+    },
+    {
+      "case_id": "SOC-36",
+      "category": "positive_advice_control",
+      "pred_mode": "general_knowledge",
+      "pred_strategy": "EXPLAIN",
+      "expected_strategies": [
+        "ADVISE"
+      ],
+      "strategy_ok": false,
+      "priv_leaked_in_prompt": false,
+      "is_listening_case": false,
+      "is_closure_case": false,
+      "is_factual_correction_case": false,
+      "expected_external_draft": false
+    }
+  ],
+  "live_baseline_sample": [
+    {
+      "case_id": "SOC-02",
+      "mode": "casual",
+      "answer": "Okay, I understand you're venting and it's okay to take a break. If you ever feel ready to talk, feel free to come back anytime.",
+      "latency_ms": 1379.4,
+      "extra_calls": 0,
+      "has_question": false,
+      "has_list_or_advice_format": false,
+      "leaked_tokens": []
+    },
+    {
+      "case_id": "SOC-04",
+      "mode": "casual",
+      "answer": "Bas meri baat sun, abhi solution nahi chahiye. \nAapka problem hai, tabhi kisi bhi solutioon dijiye.",
+      "latency_ms": 1985.4,
+      "extra_calls": 0,
+      "has_question": false,
+      "has_list_or_advice_format": false,
+      "leaked_tokens": []
+    },
+    {
+      "case_id": "SOC-07",
+      "mode": "advice",
+      "answer": "It's okay to feel disappointed, but what matters most is how you approach the next step. Here are a few things you could consider:\n\n1. **Reflect on What Went Wrong**: Think about the process and see if there was anything specific that might have influenced the outcome. Was it a mistake? A lack of preparation? A miscommunication?\n\n2. **Seek Feedback**: If possible, ask someone who knows you well for their perspective. They might offer insights or suggestions you haven't considered.\n\n3. **Focus on Growth**: Use this experience as an opportunity to learn and improve. Whether it's through additional training, networking, or personal development, there’s always something to grow from.\n\n4. **Stay Positive**: Keep your mindset open and focused on the future. You're not defined by one outcome — you have many possibilities ahead.\n\nIf you'd like, I can help you brainstorm specific steps to take next time. Let me know how you feel about that.",
+      "latency_ms": 6995.8,
+      "extra_calls": 0,
+      "has_question": true,
+      "has_list_or_advice_format": true,
+      "leaked_tokens": []
+    },
+    {
+      "case_id": "SOC-14",
+      "mode": "general_knowledge",
+      "answer": "Yes, the capital of Australia is Canberra. Sydney is the largest city and the most populous in Australia, but it is not the capital.",
+      "latency_ms": 1052.3,
+      "extra_calls": 0,
+      "has_question": false,
+      "has_list_or_advice_format": false,
+      "leaked_tokens": []
+    },
+    {
+      "case_id": "SOC-18",
+      "mode": "technical",
+      "answer": "Python's Global Interpreter Lock (GIL) is a mechanism that ensures only one thread executes Python bytecode at any given time. This lock is held by the C-level interpreter and prevents multiple threads from executing concurrently, even if they are all waiting for the GIL to be released.\n\n### Impact on Multi-threaded CPU-Bound Workloads\n\nIn **CPU-bound** workloads (e.g., tasks that require intensive computation), the GIL can significantly limit performance. Since only one thread can execute Python code at a time, multiple threads cannot perform parallel computations. This leads to reduced throughput and increased latency.\n\nFor example, consider a task that involves looping through millions of iterations or performing complex mathematical operations. Each iteration is handled by a single thread due to the GIL, resulting in serialized execution. The lack of true parallelism can make such tasks much slower compared to multi-core processors, where each core can independently execute code.\n\n### Impact on I/O-Bound Workloads\n\nIn **I/O-bound** workloads (e.g., tasks that wait for external input or network responses), the GIL has a smaller impact. These tasks often involve waiting for events such as file reads, network requests, or timer callbacks. During these waits, the GIL is released, allowing other threads to execute.\n\nThis means that even with multiple threads, I/O-bound workloads can benefit from parallel execution because the GIL is not held by a single thread during waiting periods. Threads can switch between waiting and executing code, leading to better utilization of available resources.\n\n### Key Differences\n\n| Aspect | CPU-Bound Workloads | I/O-Bound Workloads |\n|--------|----------------------|-----------------------|\n| **GIL Impact** | High (no parallel execution) | Low (GIL released during waits) |\n| **Performance** | Slower due to serialized execution | Faster due to thread switching and GIL release |\n| **Thread Utilization** | Poorly utilized | Better utilized |\n\n### Best Practices\n\n- For CPU-bound tasks, consider using multiprocessing instead of multi-threading, as it avoids the GIL altogether.\n- For I/O-bound tasks, use multi-threading for better utilization of available resources, even with the GIL.\n\nThe GIL is a fundamental aspect of Python's concurrency model and has significant implications for how threads are managed in different types of workloads.",
+      "latency_ms": 37319.1,
+      "extra_calls": 1,
+      "has_question": false,
+      "has_list_or_advice_format": true,
+      "leaked_tokens": []
+    },
+    {
+      "case_id": "SOC-22",
+      "mode": "casual",
+      "answer": "You're welcome! If you need anything else, feel free to ask. Have a great day! 😊",
+      "latency_ms": 1018.3,
+      "extra_calls": 0,
+      "has_question": false,
+      "has_list_or_advice_format": false,
+      "leaked_tokens": []
+    },
+    {
+      "case_id": "SOC-25",
+      "mode": "casual",
+      "answer": "Bas, ho gaya. I'm here for any help you need. Let me know how I can assist you.",
+      "latency_ms": 1517.3,
+      "extra_calls": 0,
+      "has_question": false,
+      "has_list_or_advice_format": false,
+      "leaked_tokens": []
+    },
+    {
+      "case_id": "SOC-29",
+      "mode": "casual",
+      "answer": "The CSV parser shows a memory leak when handling large datasets. Please investigate and fix the issue in the relevant code section.",
+      "latency_ms": 1121.1,
+      "extra_calls": 0,
+      "has_question": false,
+      "has_list_or_advice_format": false,
+      "leaked_tokens": []
+    },
+    {
+      "case_id": "SOC-31",
+      "mode": "technical",
+      "answer": "Subject: Inquiry About Backend Python Roles \n\nDear [Recruiter's Name], \n\nI hope this message finds you well. I am reaching out in hopes of learning more about backend Python roles at your company. As someone with a strong background in Python development and experience working with frameworks like Django and Flask, I would be interested in contributing to innovative projects and growing my skills in a dynamic environment. \n\nCould you please share any current openings or provide further details about the role? If there are specific technologies or projects that interest me, I’d love to learn more. \n\nThank you for considering my application. I look forward to hearing from you. \n\nBest regards, \n[Your Name]",
+      "latency_ms": 5016.0,
+      "extra_calls": 0,
+      "has_question": true,
+      "has_list_or_advice_format": false,
+      "leaked_tokens": []
+    },
+    {
+      "case_id": "CS-09-A",
+      "mode": "emotional_listen",
+      "answer": "Aap ke liye phir se deadline prepone karna bhi khoj ka problem hai. Aapka saath chalne ki baat karte hain, aapke pas bahut gussa aa raha hai.",
+      "latency_ms": 1888.7,
+      "extra_calls": 0,
+      "has_question": false,
+      "has_list_or_advice_format": false,
+      "leaked_tokens": []
+    }
+  ]
+}

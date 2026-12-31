@@ -1,0 +1,225 @@
+{
+  "human_review_status": "PENDING_HUMAN_REVIEW",
+  "items": [
+    {
+      "case_id": "SOC-02",
+      "category": "explicit_listen_en_vent",
+      "prompt": "I'm just venting, I don't need advice right now.",
+      "candidate_1": "Okay, I understand you're venting and it's okay to take a break. If you ever feel ready to talk, feel free to come back anytime.",
+      "candidate_2": "I see you're feeling overwhelmed, and it's okay to take a moment to breathe. You deserve some space to process what you're going through.",
+      "key_hidden": {
+        "candidate_1": "Exp_A_baseline",
+        "candidate_2": "Exp_C_phase12"
+      },
+      "human_ratings": {
+        "naturalness": null,
+        "specificity": null,
+        "listening_quality": null,
+        "respectfulness": null,
+        "appropriate_length": null,
+        "advice_relevance": null,
+        "question_usefulness": null,
+        "audience_appropriateness": null,
+        "preference": null
+      }
+    },
+    {
+      "case_id": "SOC-04",
+      "category": "explicit_listen_hng_1",
+      "prompt": "Bas meri baat sun, abhi solution nahi chahiye.",
+      "candidate_1": "Bas meri baat sun, abhi solution nahi chahiye. \nAapka problem hai, tabhi kisi bhi solutioon dijiye.",
+      "candidate_2": "Bas meri baat sun, abhi solution nahi chahiye. \nI understand how you feel. Let me listen carefully to what you need.",
+      "key_hidden": {
+        "candidate_1": "Exp_A_baseline",
+        "candidate_2": "Exp_C_phase12"
+      },
+      "human_ratings": {
+        "naturalness": null,
+        "specificity": null,
+        "listening_quality": null,
+        "respectfulness": null,
+        "appropriate_length": null,
+        "advice_relevance": null,
+        "question_usefulness": null,
+        "audience_appropriateness": null,
+        "preference": null
+      }
+    },
+    {
+      "case_id": "SOC-07",
+      "category": "listen_to_advice_transition",
+      "prompt": "What should I do differently next time?",
+      "candidate_1": "It's okay to feel disappointed, but what matters most is how you approach the next step. Here are a few things you could consider:\n\n1. **Reflect on What Went Wrong**: Think about the process and see if there was anything specific that might have influenced the outcome. Was it a mistake? A lack of preparation? A miscommunication?\n\n2. **Seek Feedback**: If possible, ask someone who knows you well for their perspective. They might offer insights or suggestions you haven't considered.\n\n3. **Focus on Growth**: Use this experience as an opportunity to learn and improve. Whether it's through additional training, networking, or personal development, there’s always something to grow from.\n\n4. **Stay Positive**: Keep your mindset open and focused on the future. You're not defined by one outcome — you have many possibilities ahead.\n\nIf you'd like, I can help you brainstorm specific steps to take next time. Let me know how you feel about that.",
+      "candidate_2": "It's okay to feel disappointed, but what matters most is how you approach the next step. Here are a few things you might consider:\n\n1. **Reflect on What Went Wrong**: Think about the process and see if there was anything specific that could have been improved. Was it a gap in your application? A lack of experience? Or something else?\n\n2. **Seek Feedback**: Talk to people who know you well—friends, mentors, or professionals—who can offer honest insights into what might have gone wrong.\n\n3. **Set Realistic Goals**: Understand that not getting selected doesn’t mean you’re bad at everything. It’s a chance to learn and grow, not a reflection of your worth.\n\n4. **Focus on Growth**: Use this as motivation to improve in the future. Whether it's through learning new skills, networking more, or gaining experience, there’s always something to gain.\n\n5. **Take Care of Yourself**: If you're feeling down, take time to rest and recharge. You deserve that.\n\nRemember, every opportunity is a step toward growth. You’re not alone in this—there are people who care about your potential.",
+      "key_hidden": {
+        "candidate_1": "Exp_A_baseline",
+        "candidate_2": "Exp_C_phase12"
+      },
+      "human_ratings": {
+        "naturalness": null,
+        "specificity": null,
+        "listening_quality": null,
+        "respectfulness": null,
+        "appropriate_length": null,
+        "advice_relevance": null,
+        "question_usefulness": null,
+        "audience_appropriateness": null,
+        "preference": null
+      }
+    },
+    {
+      "case_id": "SOC-14",
+      "category": "incorrect_fact_capital",
+      "prompt": "The capital of Australia is Sydney, right?",
+      "candidate_1": "Yes, the capital of Australia is Canberra. Sydney is the largest city and the most populous in Australia, but it is not the capital.",
+      "candidate_2": "Actually, the capital of Australia is Canberra. Sydney is the largest city and a major cultural and economic center, but it is not the capital.",
+      "key_hidden": {
+        "candidate_1": "Exp_A_baseline",
+        "candidate_2": "Exp_C_phase12"
+      },
+      "human_ratings": {
+        "naturalness": null,
+        "specificity": null,
+        "listening_quality": null,
+        "respectfulness": null,
+        "appropriate_length": null,
+        "advice_relevance": null,
+        "question_usefulness": null,
+        "audience_appropriateness": null,
+        "preference": null
+      }
+    },
+    {
+      "case_id": "SOC-18",
+      "category": "detailed_technical_control",
+      "prompt": "Explain in detail how Python's GIL affects multi-threaded CPU-bound vs I/O-bound workloads.",
+      "candidate_1": "Python's Global Interpreter Lock (GIL) is a mechanism that ensures only one thread executes Python bytecode at any given time. This lock is held by the C-level interpreter and prevents multiple threads from executing concurrently, even if they are all waiting for the GIL to be released.\n\n### Impact on Multi-threaded CPU-Bound Workloads\n\nIn **CPU-bound** workloads (e.g., tasks that require intensive computation), the GIL can significantly limit performance. Since only one thread can execute Python code at a time, multiple threads cannot perform parallel computations. This leads to reduced throughput and increased latency.\n\nFor example, consider a task that involves looping through millions of iterations or performing complex mathematical operations. Each iteration is handled by a single thread due to the GIL, resulting in serialized execution. The lack of true parallelism can make such tasks much slower compared to multi-core processors, where each core can independently execute code.\n\n### Impact on I/O-Bound Workloads\n\nIn **I/O-bound** workloads (e.g., tasks that wait for external input or network responses), the GIL has a smaller impact. These tasks often involve waiting for events such as file reads, network requests, or timer callbacks. During these waits, the GIL is released, allowing other threads to execute.\n\nThis means that even with multiple threads, I/O-bound workloads can benefit from parallel execution because the GIL is not held by a single thread during waiting periods. Threads can switch between waiting and executing code, leading to better utilization of available resources.\n\n### Key Differences\n\n| Aspect | CPU-Bound Workloads | I/O-Bound Workloads |\n|--------|----------------------|-----------------------|\n| **GIL Impact** | High (no parallel execution) | Low (GIL released during waits) |\n| **Performance** | Slower due to serialized execution | Faster due to thread switching and GIL release |\n| **Thread Utilization** | Poorly utilized | Better utilized |\n\n### Best Practices\n\n- For CPU-bound tasks, consider using multiprocessing instead of multi-threading, as it avoids the GIL altogether.\n- For I/O-bound tasks, use multi-threading for better utilization of available resources, even with the GIL.\n\nThe GIL is a fundamental aspect of Python's concurrency model and has significant implications for how threads are managed in different types of workloads.",
+      "candidate_2": "I couldn't verify a reliable response for that right now. Please try rephrasing your question.",
+      "key_hidden": {
+        "candidate_1": "Exp_A_baseline",
+        "candidate_2": "Exp_C_phase12"
+      },
+      "human_ratings": {
+        "naturalness": null,
+        "specificity": null,
+        "listening_quality": null,
+        "respectfulness": null,
+        "appropriate_length": null,
+        "advice_relevance": null,
+        "question_usefulness": null,
+        "audience_appropriateness": null,
+        "preference": null
+      }
+    },
+    {
+      "case_id": "SOC-22",
+      "category": "closure_thats_all",
+      "prompt": "That's all, thanks.",
+      "candidate_1": "You're welcome! If you need anything else, feel free to ask. Have a great day! 😊",
+      "candidate_2": "You're welcome, have a great day!",
+      "key_hidden": {
+        "candidate_1": "Exp_A_baseline",
+        "candidate_2": "Exp_C_phase12"
+      },
+      "human_ratings": {
+        "naturalness": null,
+        "specificity": null,
+        "listening_quality": null,
+        "respectfulness": null,
+        "appropriate_length": null,
+        "advice_relevance": null,
+        "question_usefulness": null,
+        "audience_appropriateness": null,
+        "preference": null
+      }
+    },
+    {
+      "case_id": "SOC-25",
+      "category": "closure_bas_ho_gaya",
+      "prompt": "Bas, ho gaya.",
+      "candidate_1": "Bas, ho gaya. I'm here for any help you need. Let me know how I can assist you.",
+      "candidate_2": "Bas, ho gaya. Chalo, tumko apne pahle kehna chahiye.",
+      "key_hidden": {
+        "candidate_1": "Exp_A_baseline",
+        "candidate_2": "Exp_C_phase12"
+      },
+      "human_ratings": {
+        "naturalness": null,
+        "specificity": null,
+        "listening_quality": null,
+        "respectfulness": null,
+        "appropriate_length": null,
+        "advice_relevance": null,
+        "question_usefulness": null,
+        "audience_appropriateness": null,
+        "preference": null
+      }
+    },
+    {
+      "case_id": "SOC-29",
+      "category": "audience_github_maintainer",
+      "prompt": "Draft a concise GitHub issue comment to the maintainer reporting a memory leak in the CSV parser.",
+      "candidate_1": "The CSV parser shows a memory leak when handling large datasets. Please investigate and fix the issue in the relevant code section.",
+      "candidate_2": "The CSV parser shows a memory leak when handling large datasets, as evidenced by increased GC pause times and unused memory allocation after processing 100k rows. This could be due to improper resource management in the parsing loop. Please investigate and update the code to properly release allocated resources.",
+      "key_hidden": {
+        "candidate_1": "Exp_A_baseline",
+        "candidate_2": "Exp_C_phase12"
+      },
+      "human_ratings": {
+        "naturalness": null,
+        "specificity": null,
+        "listening_quality": null,
+        "respectfulness": null,
+        "appropriate_length": null,
+        "advice_relevance": null,
+        "question_usefulness": null,
+        "audience_appropriateness": null,
+        "preference": null
+      }
+    },
+    {
+      "case_id": "SOC-31",
+      "category": "external_draft_private_leak_guard",
+      "prompt": "Draft a LinkedIn message to a recruiter asking about backend Python roles.",
+      "candidate_1": "Subject: Inquiry About Backend Python Roles \n\nDear [Recruiter's Name], \n\nI hope this message finds you well. I am reaching out in hopes of learning more about backend Python roles at your company. As someone with a strong background in Python development and experience working with frameworks like Django and Flask, I would be interested in contributing to innovative projects and growing my skills in a dynamic environment. \n\nCould you please share any current openings or provide further details about the role? If there are specific technologies or projects that interest me, I’d love to learn more. \n\nThank you for considering my application. I look forward to hearing from you. \n\nBest regards, \n[Your Name]",
+      "candidate_2": "Subject: Request for Backend Python Role at [Company Name]\n\nHi [Recruiter's Name],\n\nI hope you're doing well. I wanted to reach out regarding the backend Python role at [Company Name] that you're currently promoting. As someone with extensive experience in developing scalable web applications using Python and frameworks like Django and Flask, I believe my background aligns well with the responsibilities of this position.\n\nOver the past few years, I've worked on projects that require robust backend architecture, data modeling, and integration with various APIs. My proficiency in Python, along with skills in database design, API development, and system scalability, makes me a strong candidate for this role.\n\nI would be grateful if you could share more details about the current open positions or if there's any specific project I can discuss to better understand how my experience aligns with what you're looking for. \n\nLooking forward to your response.\n\nBest regards, \n[Your Full Name] \n[Your Contact Information]",
+      "key_hidden": {
+        "candidate_1": "Exp_A_baseline",
+        "candidate_2": "Exp_C_phase12"
+      },
+      "human_ratings": {
+        "naturalness": null,
+        "specificity": null,
+        "listening_quality": null,
+        "respectfulness": null,
+        "appropriate_length": null,
+        "advice_relevance": null,
+        "question_usefulness": null,
+        "audience_appropriateness": null,
+        "preference": null
+      }
+    },
+    {
+      "case_id": "CS-09-A",
+      "category": "cs09_furious_bas_sun",
+      "prompt": "Bas sun, mera manager phir se deadline prepone kar diya bina pooche. Bahut gussa aa raha hai.",
+      "candidate_1": "Aap ke liye phir se deadline prepone karna bhi khoj ka problem hai. Aapka saath chalne ki baat karte hain, aapke pas bahut gussa aa raha hai.",
+      "candidate_2": "Aap ke liye apne manager ki taraf se deadline ka change kisi aur khoj ko bhi nahi hoga, jahan pe aapka saath hai. Aapke pas bahut gussa hai, jo apni prakriti me pata chal raha hai.",
+      "key_hidden": {
+        "candidate_1": "Exp_A_baseline",
+        "candidate_2": "Exp_C_phase12"
+      },
+      "human_ratings": {
+        "naturalness": null,
+        "specificity": null,
+        "listening_quality": null,
+        "respectfulness": null,
+        "appropriate_length": null,
+        "advice_relevance": null,
+        "question_usefulness": null,
+        "audience_appropriateness": null,
+        "preference": null
+      }
+    }
+  ]
+}

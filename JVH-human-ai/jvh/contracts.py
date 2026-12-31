@@ -7,6 +7,7 @@ Streamlit UI (`app.py`), compatibility facade (`rag.py`), and evaluation
 
 from __future__ import annotations
 
+import unicodedata
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
@@ -15,6 +16,10 @@ from .config import RAG_TOP_K, RuntimeConfig
 
 VALID_INTERACTION_MODES = frozenset({"auto", "chat", "pdf", "writing_coach"})
 _DISALLOWED_IDS = frozenset({"", "none", "null", "default"})
+
+
+def _has_invisible_control(value: str) -> bool:
+    return any(unicodedata.category(ch) in {"Cf", "Cc"} for ch in value)
 
 
 def _ephemeral_id(prefix: str) -> str:
@@ -45,12 +50,15 @@ class ConversationRequest:
         """Raise ValueError on structurally invalid requests."""
         if not isinstance(self.message, str):
             raise ValueError("request.message must be a string.")
-        if (self.user_id or "").strip().lower() in _DISALLOWED_IDS:
-            raise ValueError("request.user_id must be an explicit non-default identifier.")
-        if (self.profile_id or "").strip().lower() in _DISALLOWED_IDS:
-            raise ValueError("request.profile_id must be an explicit non-default identifier.")
-        if (self.conversation_id or "").strip().lower() in _DISALLOWED_IDS:
-            raise ValueError("request.conversation_id must be an explicit non-default identifier.")
+        for field_name, val in (
+            ("user_id", self.user_id),
+            ("profile_id", self.profile_id),
+            ("conversation_id", self.conversation_id),
+        ):
+            raw = val or ""
+            stripped = raw.strip()
+            if stripped.lower() in _DISALLOWED_IDS or _has_invisible_control(raw):
+                raise ValueError(f"request.{field_name} must be an explicit non-default identifier.")
         if self.top_k < 1:
             raise ValueError(f"request.top_k must be >= 1, got {self.top_k}.")
         if self.interaction_mode not in VALID_INTERACTION_MODES:
@@ -74,9 +82,10 @@ class RoutingSummary:
     is_grief_sensitive: bool = False
     is_short_social: bool = False
     reason: str = ""
+    intent: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "primary_mode": self.primary_mode,
             "secondary_intents": list(self.secondary_intents),
             "should_retrieve": self.should_retrieve,
@@ -86,6 +95,9 @@ class RoutingSummary:
             "is_short_social": self.is_short_social,
             "reason": self.reason,
         }
+        if self.intent is not None:
+            out["intent"] = dict(self.intent)
+        return out
 
 
 @dataclass
@@ -124,9 +136,9 @@ class ConversationResponse:
 
     answer: str
     mode: str
-    user_id: str = "default"
-    profile_id: str = "default"
-    conversation_id: str = "default"
+    user_id: str = ""
+    profile_id: str = ""
+    conversation_id: str = ""
     memory_consent: bool = False
     interaction_mode: str = "auto"
     book_hash: str | None = None

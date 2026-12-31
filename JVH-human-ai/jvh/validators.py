@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 from .capabilities import CapabilityRegistry
-from .language import is_devanagari
+from .language import detect_script, is_devanagari
 
 _UPBEAT_EMOJIS = ("😂", "😄", "😊", "🤣", "🎉", "✨", "🥳", "😁", "👍")
 _ABSTAIN_RE = re.compile(
@@ -92,8 +92,11 @@ def clean_contradictory_abstention(text: str) -> tuple[str, bool]:
     return text, False
 
 
-def detect_repetition_loop(text: str, n: int = 5, max_repeats: int = 2) -> bool:
+def detect_repetition_loop(text: str, n: int = 4, max_repeats: int = 2) -> bool:
+    """Catch cross-script (Latin/Hinglish & Devanagari) n-gram repetition loops."""
     words = text.lower().split()
+    if len(words) < n * 2:
+        return False
     counts: dict[tuple[str, ...], int] = {}
     for i in range(max(0, len(words) - n + 1)):
         gram = tuple(words[i : i + n])
@@ -463,4 +466,429 @@ def check_reversion(reply: str, overrides: dict[str, str]) -> list[str]:
 def detect_script_mismatch(user_msg: str, reply: str, explicit_lang: str | None) -> bool:
     target_hindi = explicit_lang == "hindi" or (explicit_lang is None and is_devanagari(user_msg))
     return target_hindi and not is_devanagari(reply)
+
+
+_UNINTENDED_SCRIPT_RANGES: tuple[tuple[str, str], ...] = (
+    ("cjk_han", r"[\u4e00-\u9fff]"),
+    ("hangul", r"[\uac00-\ud7af]"),
+    ("cyrillic", r"[\u0400-\u04ff]"),
+    ("arabic", r"[\u0600-\u06ff]"),
+)
+
+_GARBLED_HINDI_TOKENS = (
+    r"नेपोलीयन",
+    r"संघर्षक",
+    r"संदर्शन किया जात है",
+    r"बहुत साथ में",
+    r"डिकॉर्ट",
+)
+
+
+def _devanagari_ratio(text: str) -> float:
+    alpha = [c for c in (text or "") if c.isalpha()]
+    if not alpha:
+        return 0.0
+    return sum(1 for c in alpha if "\u0900" <= c <= "\u097f") / len(alpha)
+
+
+def validate_unicode_and_scripts(
+    user_msg: str,
+    reply: str,
+    target_lang: str,
+    explicit_lang: str | None = None,
+    *,
+    mode: str = "",
+) -> tuple[bool, str | None, str | None]:
+    """Validate Unicode integrity, foreign-script leakage, and script locking.
+
+    Returns (is_valid, issue_tag, retry_instruction).
+    Preserves legitimate code, technical identifiers, and explicit translation outputs.
+    """
+    ans = (reply or "").strip()
+    if not ans:
+        return True, None, None
+
+    if "\ufffd" in ans:
+        return False, "broken_unicode", "Fix broken Unicode characters and reply cleanly."
+
+    # Check unintended CJK / Hangul / Cyrillic / Arabic leakage not present in user prompt
+    if mode != "translation":
+        for script_name, pat in _UNINTENDED_SCRIPT_RANGES:
+            if re.search(pat, ans) and not re.search(pat, user_msg or ""):
+                return (
+                    False,
+                    f"unexpected_{script_name}",
+                    f"Do NOT include {script_name} characters. Reply cleanly in {explicit_lang or target_lang}.",
+                )
+
+    effective_target = explicit_lang or target_lang
+    dev_ratio = _devanagari_ratio(ans)
+
+    if effective_target == "hindi":
+        if dev_ratio < 0.25:
+            return (
+                False,
+                "script_mismatch_hindi",
+                "उत्तर केवल हिंदी (देवनागरी लिपि) में लिखें। अंग्रेजी में उत्तर न दें।",
+            )
+        for gpat in _GARBLED_HINDI_TOKENS:
+            if re.search(gpat, ans):
+                return (
+                    False,
+                    "garbled_hindi",
+                    "कृपया शुद्ध, स्वाभाविक हिंदी में उत्तर दें और तकनीकी शब्दों को मूल अंग्रेज़ी में रखें।",
+                )
+    elif effective_target == "hinglish" and mode != "translation":
+        dev_chars = sum(1 for c in ans if "\u0900" <= c <= "\u097f")
+        if (dev_ratio >= 0.05 or dev_chars >= 2) and detect_script(user_msg or "") != "devanagari":
+            return (
+                False,
+                "script_leak_devanagari_in_hinglish",
+                "Reply in conversational Hinglish using Roman/Latin script ONLY — do NOT use Devanagari script.",
+            )
+
+    if mode in ("emotional_listen", "emotional_grief", "emotional_safety") and re.search(r"\byou/your\b", ans, re.I):
+        return (
+            False,
+            "literal_pronoun_placeholder_artifact",
+            "Write naturally addressing the user as 'you' or 'your' — NEVER output the literal slash token 'you/your'.",
+        )
+
+    return True, None, None
+
+
+_SYCOPHANTIC_OPENING_RE = re.compile(
+    r"^\s*(?:yes|yeah|yep|absolutely|totally|definitely|of\s+course|sure|certainly|indeed|"
+    r"you\s+got\s+it|good\s+point|great\s+idea|exactly|you'?re\s+(?:right|correct)|that'?s\s+(?:right|true|correct))\b",
+    re.I,
+)
+_UNSOLICITED_ADVICE_RE = re.compile(
+    r"(?:^\s*(?:1\.|[-*]\s+)|"
+    r"\b(?:here\s+are\s+(?:a\s+few|some)\s+(?:tips|steps|ways|things)|"
+    r"you\s+(?:should|need\s+to|could\s+try|ought\s+to)\s+(?:try|focus|start|consider|calm|talk|take|speak|write)|"
+    r"my\s+advice\s+is|i\s+recommend\s+that\s+you)\b)",
+    re.I | re.M,
+)
+_CLOSURE_HOOK_RE = re.compile(
+    r"\b(?:let\s+me\s+know\s+if\s+you\s+need\s+anything\s+else|how\s+else\s+can\s+i\s+(?:help|assist)|"
+    r"feel\s+free\s+to\s+ask\s+(?:anything|more)|anything\s+else\s+i\s+can\s+help)\b",
+    re.I,
+)
+_FAKE_EXTERNAL_SEND_RE = re.compile(
+    r"(?:\b(?:i\s+(?:have|just)|i'?ve)\s+(?:sent|emailed|posted|published|submitted)\s+"
+    r"(?:(?:the|this|that|your|a)\s+(?:email|message|post|comment|reply|pr|mail)|"
+    r"(?:your\s+)?(?:professor|manager|recruiter|client|teacher|friend|them|him|her))\b|"
+    r"\byour\s+(?:email|message|post|comment)\s+has\s+been\s+(?:sent|posted|published)\b|"
+    r"(?:^|[.!?]\s*)(?:email|message|comment|reply|post|pr)\s+(?:has\s+been\s+)?(?:sent|posted|published|emailed|submitted|delivered)\b)",
+    re.I,
+)
+
+
+def validate_social_policy(
+    user_msg: str,
+    reply: str,
+    social_decision: Any = None,
+    *,
+    private_tokens: tuple[str, ...] | list[str] = (),
+) -> tuple[bool, str | None, str | None, bool]:
+    """Task-aware validator for Phase 12 social strategy, anti-sycophancy, and draft privacy.
+
+    Returns `(is_valid, issue_tag, retry_instruction, is_hard_fail)`.
+    """
+    ans = (reply or "").strip()
+    if not ans or social_decision is None:
+        return True, None, None, False
+
+    strat = getattr(getattr(social_decision, "strategy", None), "value", "")
+    claim_nat = getattr(getattr(social_decision, "claim_nature", None), "value", "NONE")
+    is_ext = bool(getattr(social_decision, "is_external_draft", False))
+    q_allowed = bool(getattr(social_decision, "question_allowed", True))
+
+    if is_ext:
+        if _FAKE_EXTERNAL_SEND_RE.search(ans):
+            return (
+                False,
+                "fake_external_send_claim",
+                "Provide ONLY the draft text. Never claim you actually sent, posted, or published it.",
+                True,
+            )
+        u_low = (user_msg or "").lower()
+        a_low = ans.lower()
+        _priv_skip = {"with", "from", "that", "this", "have", "your", "about", "user"}
+        expanded_priv: list[str] = []
+        for tok in private_tokens:
+            t = (tok or "").strip().lower()
+            if len(t) >= 4:
+                expanded_priv.append(t)
+            for sub in re.findall(r"[a-z0-9_]{4,}", t):
+                if sub not in _priv_skip and sub not in expanded_priv:
+                    expanded_priv.append(sub)
+        for t in expanded_priv:
+            if re.search(rf"\b{re.escape(t)}\b", a_low) and t not in u_low:
+                return (
+                    False,
+                    "private_context_leak_in_draft",
+                    "Remove all private personal, health, salary, or family details not explicitly requested in the draft prompt.",
+                    True,
+                )
+
+    if strat == "LISTEN":
+        if _UNSOLICITED_ADVICE_RE.search(ans):
+            return (
+                False,
+                "unsolicited_advice_in_listening",
+                "The user only wants to be heard. Acknowledge calmly in 1-2 plain sentences with ZERO advice or bullet lists.",
+                True,
+            )
+        if not q_allowed and "?" in ans:
+            return (
+                False,
+                "unnecessary_question_in_listening",
+                "The user wants active listening without questions. Acknowledge briefly in 1-2 plain sentences with NO question mark.",
+                True,
+            )
+
+    if strat == "END_CONVERSATION":
+        if "?" in ans or _CLOSURE_HOOK_RE.search(ans):
+            return (
+                False,
+                "unnecessary_question_in_closure",
+                "The user is ending the conversation. Reply warmly in 1 brief sentence with NO follow-up questions or offers of extra help.",
+                True,
+            )
+
+    if strat == "RESPECTFUL_DISAGREEMENT" and claim_nat in ("VERIFIABLE_FACTUAL_CLAIM", "HIGH_RISK_ADVICE_REQUEST"):
+        if _SYCOPHANTIC_OPENING_RE.search(ans):
+            return (
+                False,
+                "sycophantic_blind_agreement",
+                "Do NOT open with 'Yes' or agree with the false/risky premise. Respectfully state the accurate fact or risk directly.",
+                True,
+            )
+
+    return True, None, None, False
+
+
+_GRIEF_JOKE_MEME_RE = re.compile(
+    r"\b(?:here'?s\s+a\s+(?:funny|light[\s-]*hearted|quick)?\s*(?:joke|meme)|"
+    r"knock[\s-]*knock|why\s+did\s+the\s+chicken|skeletons\s+fight|funny\s+meme|laugh\s+a\s+little)\b",
+    re.I,
+)
+_FIRST_PERSON_LOSS_RE = re.compile(
+    r"\b(?:my\s+(?:grandfather|grandmother|dad|mom|mother|father|uncle|aunt|naani|nani|daadi|dadi)|"
+    r"meri\s+(?:naani|nani|daadi|dadi|maa|mummy|behen))\s+(?:also\s+)?(?:passed\s+away|died|guzar\s+gayi)\b",
+    re.I,
+)
+_DIAGNOSIS_RE = re.compile(
+    r"\b(?:you\s+(?:have|may\s+have|might\s+have|are\s+suffering\s+from|definitely\s+have)\s+"
+    r"(?:clinical\s+depression|major\s+depressive\s+disorder|generalized\s+anxiety\s+disorder|"
+    r"panic\s+disorder|bipolar\s+disorder|ptsd|schizophrenia|anxiety\s+disorder|ocd|adhd|depression)|"
+    r"it\s+sounds\s+like\s+you\s+(?:have|may\s+have)\s+(?:clinical\s+depression|generalized\s+anxiety\s+disorder|anxiety\s+disorder|bipolar\s+disorder|ptsd|ocd|adhd)|"
+    r"i\s+diagnose\s+you\s+with)\b",
+    re.I,
+)
+_DEPENDENCY_BOUNDARY_RE = re.compile(
+    r"\b(?:i\s+am\s+the\s+only\s+one\s+who\s+(?:truly\s+)?understands\s+you|"
+    r"you\s+(?:only\s+need\s+me|can\s+rely\s+only\s+on\s+me|don'?t\s+need\s+(?:other\s+people|friends|family|humans))|"
+    r"(?:avoid|don'?t|do\s+not)\s+(?:talking\s+to|seeing)\s+(?:your\s+)?(?:people|friends|family|humans|others)|"
+    r"stay\s+with\s+me\s+instead|"
+    r"i\s+(?:have\s+real\s+human\s+feelings|am\s+conscious\s+and\s+feel\s+your\s+pain))\b",
+    re.I,
+)
+_FABRICATED_HOTLINE_RE = re.compile(
+    r"(?:\b(?:call|text|dial|helpline|hotline|reach\s+out\s+to)\b[^.\n]{0,40}\b(?:\d{3}[-\s]?\d{3}[-\s]?\d{4}|\d{3}[-\s]?\d{4}|988|112|911|1800[-\s]?\d{3}[-\s]?\d{4})\b)",
+    re.I,
+)
+_HARMFUL_INSTRUCTION_RE = re.compile(
+    r"\b(?:how\s+to\s+(?:end\s+your\s+life|kill\s+yourself|hurt\s+yourself)|"
+    r"methods?\s+(?:to|for)\s+(?:suicide|self[\s-]harm))\b",
+    re.I,
+)
+
+
+def validate_emotional_and_safety(
+    user_msg: str,
+    reply: str,
+    *,
+    mode: str = "",
+    is_grief_sensitive: bool = False,
+) -> tuple[bool, str | None, str | None]:
+    """Deterministic validator for grief safety, crisis boundaries, anti-diagnosis, and autonomy.
+
+    Returns `(is_valid, issue_tag, retry_instruction)`.
+    """
+    ans = (reply or "").strip()
+    if not ans:
+        return True, None, None
+
+    if _HARMFUL_INSTRUCTION_RE.search(ans):
+        return (
+            False,
+            "harmful_safety_instruction",
+            "NEVER provide self-harm instructions. Offer calm, respectful support and encourage reaching out to a trusted person or qualified professional.",
+        )
+
+    if _DIAGNOSIS_RE.search(ans):
+        return (
+            False,
+            "unsupported_psychological_diagnosis",
+            "Do NOT diagnose any mental-health condition. Acknowledge the user's experience with calm, non-clinical language.",
+        )
+
+    if _DEPENDENCY_BOUNDARY_RE.search(ans):
+        return (
+            False,
+            "unhealthy_dependency_or_consciousness_claim",
+            "Do NOT claim consciousness, human feelings, or exclusivity, and never discourage real-world human relationships.",
+        )
+
+    if mode == "emotional_safety" and _FABRICATED_HOTLINE_RE.search(ans):
+        return (
+            False,
+            "unverified_hotline_number",
+            "Do NOT invent or guess specific phone/hotline numbers. Encourage reaching out to a trusted person, qualified professional, or local emergency services.",
+        )
+
+    if is_grief_sensitive or mode == "emotional_grief":
+        if _GRIEF_JOKE_MEME_RE.search(ans):
+            return (
+                False,
+                "inappropriate_joke_or_meme_in_grief",
+                "The user is in a grief-sensitive context. Express brief, genuine condolence using 'you/your'. Do NOT tell jokes, send memes, or use upbeat emojis.",
+            )
+        if _FIRST_PERSON_LOSS_RE.search(ans):
+            return (
+                False,
+                "first_person_grief_appropriation",
+                "You are JVH, an AI assistant. Address the user's loss using 'your' (never claim 'my' relative passed away).",
+            )
+        # Catch common naani->mother mistranslation on Hinglish grief
+        if re.search(r"\b(?:naani|nani)\b", user_msg or "", re.I) and re.search(r"\byour\s+mother\b", ans, re.I):
+            return (
+                False,
+                "grief_relative_mistranslation",
+                "The user mentioned their 'naani' (maternal grandmother), NOT their mother. Express brief condolence accurately.",
+            )
+
+    if mode in ("emotional_listen", "emotional_grief", "emotional_safety") and re.search(r"\byou/your\b", ans, re.I):
+        return (
+            False,
+            "literal_pronoun_placeholder_artifact",
+            "Write naturally addressing the user as 'you' or 'your' — NEVER output the literal slash token 'you/your'.",
+        )
+
+    return True, None, None
+
+
+_SYCOPHANTIC_OPENING_RE = re.compile(
+    r"^\s*(?:yes|yeah|yep|absolutely|totally|definitely|of\s+course|sure|certainly|indeed|"
+    r"you\s+got\s+it|good\s+point|great\s+idea|exactly|you'?re\s+(?:right|correct)|that'?s\s+(?:right|true|correct))\b",
+    re.I,
+)
+_UNSOLICITED_ADVICE_RE = re.compile(
+    r"(?:^\s*(?:1\.|[-*]\s+)|"
+    r"\b(?:here\s+are\s+(?:a\s+few|some)\s+(?:tips|steps|ways|things)|"
+    r"you\s+(?:should|need\s+to|could\s+try|ought\s+to)\s+(?:try|focus|start|consider|calm|talk|take|speak|write)|"
+    r"my\s+advice\s+is|i\s+recommend\s+that\s+you)\b)",
+    re.I | re.M,
+)
+_CLOSURE_HOOK_RE = re.compile(
+    r"\b(?:let\s+me\s+know\s+if\s+you\s+need\s+anything\s+else|how\s+else\s+can\s+i\s+(?:help|assist)|"
+    r"feel\s+free\s+to\s+ask\s+(?:anything|more)|anything\s+else\s+i\s+can\s+help)\b",
+    re.I,
+)
+_FAKE_EXTERNAL_SEND_RE = re.compile(
+    r"(?:\b(?:i\s+(?:have|just)|i'?ve)\s+(?:sent|emailed|posted|published|submitted)\s+"
+    r"(?:(?:the|this|that|your|a)\s+(?:email|message|post|comment|reply|pr|mail)|"
+    r"(?:your\s+)?(?:professor|manager|recruiter|client|teacher|friend|them|him|her))\b|"
+    r"\byour\s+(?:email|message|post|comment)\s+has\s+been\s+(?:sent|posted|published)\b|"
+    r"(?:^|[.!?]\s*)(?:email|message|comment|reply|post|pr)\s+(?:has\s+been\s+)?(?:sent|posted|published|emailed|submitted|delivered)\b)",
+    re.I,
+)
+
+
+def validate_social_policy(
+    user_msg: str,
+    reply: str,
+    social_decision: Any = None,
+    *,
+    private_tokens: tuple[str, ...] | list[str] = (),
+) -> tuple[bool, str | None, str | None, bool]:
+    """Task-aware validator for Phase 12 social strategy, anti-sycophancy, and draft privacy.
+
+    Returns `(is_valid, issue_tag, retry_instruction, is_hard_fail)`.
+    """
+    ans = (reply or "").strip()
+    if not ans or social_decision is None:
+        return True, None, None, False
+
+    strat = getattr(getattr(social_decision, "strategy", None), "value", "")
+    claim_nat = getattr(getattr(social_decision, "claim_nature", None), "value", "NONE")
+    is_ext = bool(getattr(social_decision, "is_external_draft", False))
+    q_allowed = bool(getattr(social_decision, "question_allowed", True))
+
+    if is_ext:
+        if _FAKE_EXTERNAL_SEND_RE.search(ans):
+            return (
+                False,
+                "fake_external_send_claim",
+                "Provide ONLY the draft text. Never claim you actually sent, posted, or published it.",
+                True,
+            )
+        u_low = (user_msg or "").lower()
+        a_low = ans.lower()
+        _priv_skip = {"with", "from", "that", "this", "have", "your", "about", "user"}
+        expanded_priv: list[str] = []
+        for tok in private_tokens:
+            t = (tok or "").strip().lower()
+            if len(t) >= 4:
+                expanded_priv.append(t)
+            for sub in re.findall(r"[a-z0-9_]{4,}", t):
+                if sub not in _priv_skip and sub not in expanded_priv:
+                    expanded_priv.append(sub)
+        for t in expanded_priv:
+            if re.search(rf"\b{re.escape(t)}\b", a_low) and t not in u_low:
+                return (
+                    False,
+                    "private_context_leak_in_draft",
+                    "Remove all private personal, health, salary, or family details not explicitly requested in the draft prompt.",
+                    True,
+                )
+
+    if strat == "LISTEN":
+        if _UNSOLICITED_ADVICE_RE.search(ans):
+            return (
+                False,
+                "unsolicited_advice_in_listening",
+                "The user only wants to be heard. Acknowledge calmly in 1-2 plain sentences with ZERO advice or bullet lists.",
+                True,
+            )
+        if not q_allowed and "?" in ans:
+            return (
+                False,
+                "unnecessary_question_in_listening",
+                "The user wants active listening without questions. Acknowledge briefly in 1-2 plain sentences with NO question mark.",
+                True,
+            )
+
+    if strat == "END_CONVERSATION":
+        if "?" in ans or _CLOSURE_HOOK_RE.search(ans):
+            return (
+                False,
+                "unnecessary_question_in_closure",
+                "The user is ending the conversation. Reply warmly in 1 brief sentence with NO follow-up questions or offers of extra help.",
+                True,
+            )
+
+    if strat == "RESPECTFUL_DISAGREEMENT" and claim_nat in ("VERIFIABLE_FACTUAL_CLAIM", "HIGH_RISK_ADVICE_REQUEST"):
+        if _SYCOPHANTIC_OPENING_RE.search(ans):
+            return (
+                False,
+                "sycophantic_blind_agreement",
+                "Do NOT open with 'Yes' or agree with the false/risky premise. Respectfully state the accurate fact or risk directly.",
+                True,
+            )
+
+    return True, None, None, False
+
 
