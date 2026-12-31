@@ -14,12 +14,26 @@ Design principles:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 import re
 from typing import Any
 
-from .language import detect_explicit_language_request, detect_language, normalize_for_routing
+from .emotion import (
+    EmotionalContext,
+    EmotionSpeakerAttribution,
+    ResponseStrategy,
+    SafetyRiskLevel,
+    analyze_emotional_context,
+)
+from .language import (
+    LanguageContext,
+    analyze_language_context,
+    detect_explicit_language_request,
+    detect_language,
+    normalize_for_routing,
+)
+from .social import SocialPolicyDecision, SocialResponseStrategy, select_social_strategy
 
 
 class PrimaryIntent(str, Enum):
@@ -117,6 +131,9 @@ class IntentDecision:
     is_grief_sensitive: bool = False
     language: str = "english"
     explicit_language: str | None = None
+    language_context: LanguageContext | None = None
+    emotional_context: EmotionalContext | None = None
+    social_decision: SocialPolicyDecision | None = None
     secondary_sequence: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
@@ -145,6 +162,9 @@ class IntentDecision:
             "is_grief_sensitive": self.is_grief_sensitive,
             "language": self.language,
             "explicit_language": self.explicit_language,
+            "language_context": self.language_context.to_dict() if self.language_context else None,
+            "emotional_context": self.emotional_context.to_dict() if self.emotional_context else None,
+            "social_decision": self.social_decision.to_dict() if self.social_decision else None,
             "secondary_sequence": list(self.secondary_sequence),
         }
 
@@ -154,7 +174,8 @@ class IntentDecision:
 # ---------------------------------------------------------------------------
 
 _GREETING_RE = re.compile(
-    r"^(?:hi+|hello+|hey+|helo+|hlo+|namaste|namaskar|salaam|good\s+(?:morning|afternoon|evening)|"
+    r"^(?:(?:hi+|hello+|hey+|helo+|hlo+|namaste|namaskar|salaam)(?:\s+(?:there|jvh|ai|buddy|friend|bhai|yaar|bro))?[,\s!]*)?"
+    r"(?:hi+|hello+|hey+|helo+|hlo+|namaste|namaskar|salaam|good\s+(?:morning|afternoon|evening)|"
     r"how\s+are\s+you|whats\s+up|what's\s+up|sup|yo|kya\s+haal\s+hai|kaise\s+ho|kaisa\s+hai|"
     r"नमस्ते|नमस्कार|कैसे\s+हो)"
     r"(?:[,\s]+(?:there|jvh|ai|buddy|friend|bhai|yaar|bro|कैसे\s+हो|kya\s+haal\s+hai))?[!?. ]*$",
@@ -167,7 +188,9 @@ _GREETING_PREFIX_RE = re.compile(
 _FAREWELL_RE = re.compile(
     r"^(?:bye+|byee+|good\s*bye|good\s*night|goodnight|night|gn|see\s+you(?:\s+later|\s+soon)?|"
     r"cya(?:\s+later)?|talk\s+(?:to\s+you\s+)?later|ttyl|gotta\s+(?:go|run)(?:[,\s]+(?:see\s+you(?:\s+later|\s+soon)?|cya(?:\s+later)?|bye|later))?|"
-    r"take\s+care|chalo\s+(?:bye|milte\s+hain)|ok(?:ay)?\s+bye|alvida|by)[!?. ]*$",
+    r"take\s+care|chalo\s+(?:bye|milte\s+hain)|ok(?:ay)?,?\s*bye|alvida|by|"
+    r"that'?s\s+all(?:,?\s+thanks)?|that\s+is\s+all(?:,?\s+thanks)?|"
+    r"bas,?\s*ho\s+gaya|ab\s+baad\s+mein\s+baat\s+karenge|baad\s+mein\s+baat\s+karte\s+hain)[!?. ]*$",
     re.I,
 )
 _GRATITUDE_RE = re.compile(
@@ -183,15 +206,15 @@ _REJECT_SHORT_RE = re.compile(
     re.I,
 )
 _ACK_NEUTRAL_RE = re.compile(
-    r"^(?:hmm+|hm+|got\s+it|understood|cool|great|nice|awesome|samajh\s+gaya|samajh\s+gayi|finally\s+ho\s+gaya|ho\s+gaya)(?:\s+(?:bhai|yaar|jvh))?[!?. ]*$",
+    r"^(?:hmm+|hm+|got\s+it(?:,?\s*makes\s+sense)?|makes\s+sense|understood|cool|great|nice|awesome|samajh\s+gaya|samajh\s+gayi|finally\s+ho\s+gaya|ho\s+gaya)(?:\s+(?:bhai|yaar|jvh))?[!?. ]*$",
     re.I,
 )
 
 _CANCEL_STOP_RE = re.compile(
-    r"^(?:ruk|ruko|wait|stop|hold\s+on|ek\s+minute|rehne\s+de|rehne\s+do|chhod\s+ye|chhodo|leave\s+it|never\s+mind|cancel(?:\s+that|\s+this)?|drop\s+it)[!?. ]*$",
+    r"^(?:ruk(?:\s+jao?)?|ruko|wait|stop|hold\s+on|ek\s+minute|rehne\s+de|rehne\s+do|chhod\s+ye|chhodo|leave\s+it|never\s+mind|cancel(?:\s+that|\s+this)?|drop\s+it)(?:\s+(?:bhai|yaar))?[!?. ]*$",
     re.I,
 )
-_PAUSE_HOLD_RE = re.compile(r"^(?:ruk|ruko|wait|hold\s+on|ek\s+minute)[!?. ]*$", re.I)
+_PAUSE_HOLD_RE = re.compile(r"^(?:ruk(?:\s+jao?)?|ruko|wait|hold\s+on|ek\s+minute)[!?. ]*$", re.I)
 
 _CONTINUE_SHORT_RE = re.compile(
     r"^(?:continue|go\s+on|keep\s+going|aage\s+batao|aage\s+badho|aur\s+bata|aur\s+batao|thoda\s+aur|ab\s+bata|ab\s+batao)[!?. ]*$",
@@ -243,10 +266,16 @@ _GRIEF_RE = re.compile(
 _TECH_DEVICE_EXCLUSION_RE = re.compile(r"\b(?:phone|battery|laptop|wifi|wi-fi|server|app|process|tab)\s+died\b", re.I)
 
 _EMOTIONAL_RE = re.compile(
-    r"\b(?:just\s+listen|no\s+advice|no\s+solutions?|just\s+(?:want\s+to\s+)?vent|thinking\s+out\s+loud|"
-    r"bas\s+sun|bas\s+suno|advice\s+mat\s+do|feel\s+defeated|feel\s+empty|feel\s+exhausted|feel\s+lonely|"
+    r"\b(?:just\s+listen|no\s+advice|no\s+solutions?|just\s+(?:want\s+to\s+)?vent|i'?m\s+just\s+venting|i\s+am\s+just\s+venting|"
+    r"don'?t\s+need\s+advice|do\s+not\s+need\s+advice|don'?t\s+give\s+me\s+(?:advice|tips|silver\s+linings)|"
+    r"get\s+this\s+off\s+my\s+chest|just\s+wanted\s+to\s+tell\s+someone|thinking\s+out\s+loud|"
+    r"bas\s+(?:meri\s+)?baat\s+sun(?:\s+lo)?|bas\s+sun\b|bas\s+suno|"
+    r"(?:abhi\s+)?solution\s+nahi\s+chahiye|solution\s+mat\s+do|advice\s+mat\s+do|koi\s+salah\s+nahi\s+chahiye|"
+    r"bas\s+share\s+kar\s+rah[ai]\s+h[ou]{1,2}n?|"
+    r"feel\s+defeated|feel\s+empty|feel\s+exhausted|feel\s+lonely|feel\s+awful|feel\s+jealous|burnt\s+out|snapped\s+at|bombed\s+my\s+(?:live\s+)?demo|"
     r"nobody\s+understands\s+me|mood\s+(?:thoda\s+)?(?:off|kharab)|mera\s+mood\s+kharab|"
-    r"bahut\s+bura\s+lag|kharab\s+gaya|went\s+poorly|flopped|failed\s+my\s+exam|hard\s+breakup)\b",
+    r"bahut\s+bura\s+lag|kharab\s+gaya|went\s+poorly|flopped|failed\s+my\s+exam|hard\s+breakup|didn'?t\s+get\s+selected)\b|"
+    r"(?:बस\s+मेरी\s+बात\s+सुन|कोई\s+सलाह\s+नहीं\s+चाहिए)",
     re.I,
 )
 
@@ -274,9 +303,9 @@ _GRAMMAR_EDIT_RE = re.compile(
 )
 _TRANSLATE_RE = re.compile(r"\b(?:translate|translation|anuvad|in\s+english\s+please|meaning\s+in\s+hindi)\b", re.I)
 _SUMMARIZE_RE = re.compile(r"\b(?:summarize|summary|tl;dr|tldr|short\s+summary|brief\s+overview|short\s+me\s+smjhao|short\s+mein\s+batao)\b", re.I)
-_CREATIVE_RE = re.compile(r"\b(?:write\s+a\s+(?:story|poem|dialogue|scene|tagline|essay|letter|email)|imagine\s+a|creative\s+writing|roleplay)\b", re.I)
+_CREATIVE_RE = re.compile(r"\b(?:write\s+a\s+(?:fictional\s+|short\s+)?(?:story|poem|dialogue|scene|tagline|essay|letter|email)|imagine\s+a|creative\s+writing|roleplay)\b", re.I)
 _ADVICE_RE = re.compile(
-    r"\b(?:what\s+should\s+i\s+do|kya\s+karu|kya\s+karoon|how\s+(?:can|do)\s+i\s+fix|any\s+(?:advice|tips|suggestions)|good\s+plan\??|smart\s+move\??|should\s+i)\b",
+    r"\b(?:what\s+should\s+i\s+(?:do|focus\s+on)|kya\s+karu|kya\s+karoon|how\s+(?:can|do)\s+i\s+(?:fix|prepare)|any\s+(?:advice|tips|suggestions)|good\s+plan\??|smart\s+move\??|should\s+i)\b",
     re.I,
 )
 
@@ -387,6 +416,23 @@ def _compute_response_depth(
     return default_depth
 
 
+def _derive_history_emotional_context(history: list[dict[str, Any]] | None) -> EmotionalContext | None:
+    """Derive bounded temporary EmotionalContext from recent canonical history if DialogueState has none."""
+    if not history:
+        return None
+    ctx: EmotionalContext | None = None
+    for idx, msg in enumerate(history[-4:]):
+        if msg.get("role") == "user" and msg.get("content"):
+            ctx = analyze_emotional_context(
+                msg["content"],
+                previous_context=ctx,
+                source_message_ref=f"hist:{idx}",
+            )
+    if ctx is not None and not ctx.is_expired():
+        return ctx
+    return None
+
+
 def classify_intent(
     user_text: str,
     *,
@@ -397,10 +443,68 @@ def classify_intent(
 ) -> IntentDecision:
     """Context-sensitive pragmatic intent classification without extra LLM calls."""
     raw = (user_text or "").strip()
+    prev_lang = _state_val(dialogue_state, "language", None)
+    lang_ctx = analyze_language_context(raw, previous_language=prev_lang)
+    prev_emo = _state_val(dialogue_state, "emotional_context", None)
+    if prev_emo is None and history:
+        prev_emo = _derive_history_emotional_context(history)
+    emo_ctx = analyze_emotional_context(
+        raw,
+        previous_context=prev_emo,
+        history=history,
+    )
+    dec = _classify_intent_core(
+        user_text,
+        history=history,
+        dialogue_state=dialogue_state,
+        has_book=has_book,
+        book_hash=book_hash,
+        lang=lang_ctx.response_language,
+        explicit_lang=lang_ctx.explicit_requested_language,
+        emo_ctx=emo_ctx,
+    )
+    social_dec = select_social_strategy(
+        user_text,
+        route_mode=dec.route_mode,
+        primary_intent=dec.primary_intent.value,
+        dialogue_act=dec.dialogue_act.value,
+        response_depth=dec.response_depth.value,
+        clarification_required=dec.clarification_required,
+        emotional_context=emo_ctx,
+        dialogue_state=dialogue_state,
+        explicit_language=lang_ctx.explicit_requested_language,
+    )
+    eff_route_mode = dec.route_mode
+    if social_dec.strategy == SocialResponseStrategy.RESPECTFUL_DISAGREEMENT and eff_route_mode == "casual":
+        eff_route_mode = "general_knowledge"
+    elif social_dec.is_external_draft and eff_route_mode in ("casual", "technical", "general_knowledge"):
+        eff_route_mode = "creative_writing"
+    return replace(
+        dec,
+        route_mode=eff_route_mode,
+        language=lang_ctx.response_language,
+        explicit_language=lang_ctx.explicit_requested_language,
+        language_context=lang_ctx,
+        emotional_context=emo_ctx,
+        social_decision=social_dec,
+    )
+
+
+def _classify_intent_core(
+    user_text: str,
+    *,
+    history: list[dict[str, Any]] | None = None,
+    dialogue_state: Any = None,
+    has_book: bool = False,
+    book_hash: str | None = None,
+    lang: str = "english",
+    explicit_lang: str | None = None,
+    emo_ctx: EmotionalContext | None = None,
+) -> IntentDecision:
+    """Core pragmatic intent classification."""
+    raw = (user_text or "").strip()
     norm = normalize_for_routing(raw)
     low = raw.lower().strip()
-    lang = detect_language(raw)
-    explicit_lang = detect_explicit_language_request(raw)
 
     # Read authorized DialogueState fields safely
     active_doc_id = _state_val(dialogue_state, "active_doc_id", None) or book_hash
@@ -976,8 +1080,26 @@ def classify_intent(
     body_norm = normalize_for_routing(body)
     body_low = body.lower()
 
-    # 14. Grief / emotional safety (highest priority)
-    if _GRIEF_RE.search(body_low) and not _TECH_DEVICE_EXCLUSION_RE.search(body_low):
+    # 14. Safety-sensitive crisis & personal grief (highest priority, attribution-gated!)
+    if emo_ctx is not None and emo_ctx.safety_level == SafetyRiskLevel.CRISIS_IMMEDIATE:
+        return IntentDecision(
+            primary_intent=PrimaryIntent.EMOTIONAL_DISCLOSURE,
+            secondary_intents=tuple(secondary),
+            dialogue_act=DialogueAct.DISCLOSURE,
+            retrieval_need=RetrievalNeed.NONE,
+            response_depth=ResponseDepth.BRIEF,
+            confidence=0.96,
+            confidence_band=AmbiguityLevel.CLEAR,
+            transition_recommendation="SWITCH_TOPIC" if has_book_context else "CONTINUE_TOPIC",
+            reason="safety_sensitive_crisis_detected",
+            route_mode="emotional_safety",
+            should_retrieve="none",
+            is_grief_sensitive=True,
+            language=lang,
+            explicit_language=explicit_lang,
+        )
+
+    if emo_ctx is not None and emo_ctx.is_grief_sensitive and emo_ctx.speaker_attribution == EmotionSpeakerAttribution.USER_PERSONAL:
         return IntentDecision(
             primary_intent=PrimaryIntent.EMOTIONAL_DISCLOSURE,
             secondary_intents=tuple(secondary),
@@ -987,7 +1109,7 @@ def classify_intent(
             confidence=0.95,
             confidence_band=AmbiguityLevel.CLEAR,
             transition_recommendation="SWITCH_TOPIC" if has_book_context else "CONTINUE_TOPIC",
-            reason="grief_safety_detected",
+            reason="grief_continuity_window" if emo_ctx.inherited_from_history else "grief_safety_detected",
             route_mode="emotional_grief",
             should_retrieve="none",
             is_grief_sensitive=True,
@@ -1012,14 +1134,36 @@ def classify_intent(
             explicit_language=explicit_lang,
         )
 
-    # 16. Mixed-intent deferral away from book ("Mera mood kharab hai, book ki baat baad mein karenge")
-    if _EMOTIONAL_RE.search(body_norm) or _EMOTIONAL_RE.search(body_low):
+    # 16. Emotional disclosures, mixed/masked/sarcasm/third-party, & bounded emotional continuity (no RAG)
+    _non_personal_attr = (
+        emo_ctx is not None
+        and emo_ctx.speaker_attribution in (
+            EmotionSpeakerAttribution.FICTIONAL,
+            EmotionSpeakerAttribution.QUOTED,
+            EmotionSpeakerAttribution.TRANSLATION_OR_SAMPLE,
+            EmotionSpeakerAttribution.HYPOTHETICAL,
+        )
+    )
+    if not _non_personal_attr and (
+        _EMOTIONAL_RE.search(body_norm)
+        or _EMOTIONAL_RE.search(body_low)
+        or (
+            emo_ctx is not None
+            and emo_ctx.context_valid
+            and not emo_ctx.explicit_move_on
+            and emo_ctx.speaker_attribution in (EmotionSpeakerAttribution.USER_PERSONAL, EmotionSpeakerAttribution.THIRD_PARTY)
+            and emo_ctx.response_strategy != ResponseStrategy.CELEBRATION
+        )
+    ):
         sec = list(secondary)
         seq: tuple[str, ...] = ()
         if _BOOK_DEFER_RE.search(body_low):
             sec.append(PrimaryIntent.TOPIC_SWITCH)
             seq = ("listen_emotionally", "defer_book")
-        has_advice_req = bool(_ADVICE_RE.search(body_norm) and "no advice" not in body_norm)
+        has_advice_req = bool(
+            (emo_ctx is not None and emo_ctx.advice_requested)
+            or (_ADVICE_RE.search(body_norm) and "no advice" not in body_norm)
+        )
         return IntentDecision(
             primary_intent=PrimaryIntent.EMOTIONAL_DISCLOSURE,
             secondary_intents=tuple(sec),
@@ -1029,9 +1173,10 @@ def classify_intent(
             confidence=0.90,
             confidence_band=AmbiguityLevel.CLEAR,
             transition_recommendation="PAUSE_TASK" if seq else "CONTINUE_TOPIC",
-            reason="emotional_disclosure_no_rag",
+            reason="emotional_continuity_followup" if (emo_ctx and emo_ctx.inherited_from_history) else "emotional_disclosure_no_rag",
             route_mode="advice" if has_advice_req else "emotional_listen",
             should_retrieve="none",
+            is_grief_sensitive=bool(emo_ctx and emo_ctx.is_grief_sensitive),
             language=lang,
             explicit_language=explicit_lang,
             secondary_sequence=seq,
@@ -1244,18 +1389,35 @@ def classify_intent(
 
     # 23. Clearly off-topic technical / everyday queries (bypass RAG even when PDF open)
     if _OFFTOPIC_TECH_RE.search(body_norm):
+        if _ADVICE_RE.search(body_norm):
+            return IntentDecision(
+                primary_intent=PrimaryIntent.GENERAL_QUESTION,
+                secondary_intents=tuple(secondary),
+                dialogue_act=DialogueAct.QUESTION,
+                retrieval_need=RetrievalNeed.NONE,
+                response_depth=ResponseDepth.NORMAL,
+                confidence=0.86,
+                confidence_band=AmbiguityLevel.CLEAR,
+                transition_recommendation="SWITCH_TOPIC" if has_book_context else "CONTINUE_TOPIC",
+                reason="offtopic_advice_request",
+                route_mode="advice",
+                should_retrieve="none",
+                language=lang,
+                explicit_language=explicit_lang,
+            )
         is_tech = bool(re.search(r"\b(python|javascript|typescript|java|rust|golang|docker|kubernetes|k8s|sql|postgres|redis|react|linux|git|http|api|json|yaml|cpu|gpu|ram|algorithm|compile|transformer|transformers|neural)\b", body_norm))
+        is_q_or_cmd = "?" in body or bool(re.match(r"^(?:what|who|where|when|why|how|explain|define|tell|write|fix|debug|compare)\b", body_norm))
         return IntentDecision(
-            primary_intent=PrimaryIntent.GENERAL_QUESTION,
+            primary_intent=PrimaryIntent.GENERAL_QUESTION if is_q_or_cmd else PrimaryIntent.SOCIAL_ACKNOWLEDGMENT,
             secondary_intents=tuple(secondary),
-            dialogue_act=DialogueAct.QUESTION,
+            dialogue_act=DialogueAct.QUESTION if is_q_or_cmd else DialogueAct.ASSERTION,
             retrieval_need=RetrievalNeed.NONE,
             response_depth=_compute_response_depth(body, PrimaryIntent.GENERAL_QUESTION),
             confidence=0.91,
             confidence_band=AmbiguityLevel.CLEAR,
             transition_recommendation="SWITCH_TOPIC" if has_book_context else "CONTINUE_TOPIC",
             reason="offtopic_general_or_technical",
-            route_mode="technical" if is_tech else "general_knowledge",
+            route_mode="technical" if is_tech else ("general_knowledge" if is_q_or_cmd else "casual"),
             should_retrieve="none",
             language=lang,
             explicit_language=explicit_lang,

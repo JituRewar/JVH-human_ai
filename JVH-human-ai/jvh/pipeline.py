@@ -45,7 +45,7 @@ from .dialogue_state import (
     classify_transition,
     render_dialogue_state_context,
 )
-from .language import normalize_unicode
+from .language import normalize_query_for_retrieval, normalize_unicode
 from .memory import (
     DeletionRequest,
     DeletionScope,
@@ -78,6 +78,9 @@ from .validators import (
     detect_repetition_loop,
     detect_script_mismatch,
     detect_user_echo,
+    validate_emotional_and_safety,
+    validate_social_policy,
+    validate_unicode_and_scripts,
     extract_cited_pages,
     normalize_prose_whitespace,
     strip_fake_wordcount,
@@ -994,6 +997,11 @@ class ConversationalPipeline:
             if decision.should_retrieve == "book_followup"
             else user_text
         )
+        # Retrieval-only query normalization for Roman Hindi / Hinglish (never alters user_text)
+        intent_dec = getattr(decision, "intent_decision", None)
+        lang_ctx = getattr(intent_dec, "language_context", None) if intent_dec is not None else None
+        if decision.language == "hinglish" or (lang_ctx is not None and lang_ctx.normalization_eligible):
+            query = normalize_query_for_retrieval(query)
         retriever = self._retrieve_fn or self._default_retrieve
         raw_hits = retriever(book_hash, query, top_k)
         dt_ms = (time.perf_counter() - t0) * 1000.0
@@ -1040,6 +1048,7 @@ class ConversationalPipeline:
         book_hash: str | None,
         strict_book: bool,
         retrieval_attempted: bool,
+        private_tokens: tuple[str, ...] = (),
     ) -> tuple[str, list[str], dict[str, Any], str | None, bool]:
         """Run the FULL validation suite on an initial or regenerated candidate answer.
 
@@ -1122,25 +1131,54 @@ class ConversationalPipeline:
         elif check_reversion(cleaned, overrides):
             ov_str = "; ".join(f"'{new}' (not '{old}')" for old, new in overrides.items())
             retry_reason = f"Apply active user corrections strictly: use {ov_str}."
-        elif decision.explicit_language == "hindi" or (
-            decision.language == "hindi" and detect_script_mismatch(raw, cleaned, decision.explicit_language)
-        ):
-            if detect_script_mismatch(raw, cleaned, decision.explicit_language):
-                retry_reason = "उत्तर केवल हिंदी (देवनागरी लिपि) में लिखें। अंग्रेजी में उत्तर न दें।"
-        elif strict_book and bad_pages:
+        else:
+            e_ok, e_tag, e_retry = validate_emotional_and_safety(
+                raw,
+                cleaned,
+                mode=decision.primary_mode,
+                is_grief_sensitive=decision.is_grief_sensitive,
+            )
+            if not e_ok and e_retry:
+                local_warnings.append(f"emotional_safety_issue:{e_tag}")
+                retry_reason = e_retry
+                is_hard_failure = True
+            else:
+                u_ok, u_tag, u_retry = validate_unicode_and_scripts(
+                    raw,
+                    cleaned,
+                    decision.language,
+                    decision.explicit_language,
+                    mode=decision.primary_mode,
+                )
+                if not u_ok and u_retry:
+                    local_warnings.append(f"unicode_script_issue:{u_tag}")
+                    retry_reason = u_retry
+                else:
+                    s_dec = getattr(getattr(decision, "intent_decision", None), "social_decision", None)
+                    s_ok, s_tag, s_retry, s_hard = validate_social_policy(
+                        raw,
+                        cleaned,
+                        s_dec,
+                        private_tokens=private_tokens,
+                    )
+                    if not s_ok and s_retry:
+                        local_warnings.append(f"social_policy_issue:{s_tag}")
+                        retry_reason = s_retry
+                        is_hard_failure = s_hard
+        if retry_reason is None and strict_book and bad_pages:
             valid_str = ", ".join(f"[Page {p}]" for p in pages) if pages else "NONE"
             retry_reason = (
                 f"Invalid citation(s) removed ({bad_pages}). "
                 f"Cite ONLY valid pages ({valid_str}). If the answer is not in the excerpts, abstain honestly."
             )
             is_hard_failure = True
-        elif strict_book and claim_report["unsupported_quotes"]:
+        elif retry_reason is None and strict_book and claim_report["unsupported_quotes"]:
             retry_reason = (
                 "A direct quotation did not match the retrieved excerpts. "
                 "Remove fabricated quotes and only quote exact text present in the excerpts, or paraphrase accurately."
             )
             is_hard_failure = True
-        elif strict_book and (claim_report["has_unsupported_claim"] or claim_report["has_contradiction"]):
+        elif retry_reason is None and strict_book and (claim_report["has_unsupported_claim"] or claim_report["has_contradiction"]):
             retry_reason = (
                 "One or more factual claims are unsupported or contradicted by the cited excerpts. "
                 "Answer ONLY using facts directly supported by the retrieved excerpts, or say you could not find it in the uploaded book."
@@ -1148,6 +1186,33 @@ class ConversationalPipeline:
             is_hard_failure = True
 
         return cleaned, local_warnings, claim_report, retry_reason, is_hard_failure
+
+    @staticmethod
+    def _safe_validation_fallback(
+        decision: RouteDecision,
+        *,
+        strict_book: bool,
+        retrieval_attempted: bool,
+        book_hash: str | None,
+    ) -> str:
+        """Return a deterministic, safety-preserving fallback when post-retry validation fails."""
+        if decision.primary_mode == "emotional_safety":
+            return (
+                "I'm really sorry you're going through something this heavy. "
+                "Please consider reaching out right now to someone you trust, a qualified mental-health professional, or local emergency services."
+            )
+        if decision.primary_mode == "emotional_grief" or decision.is_grief_sensitive:
+            return "I'm really sorry for your loss. Take your time, and I'm here if you want to talk."
+        s_dec = getattr(getattr(decision, "intent_decision", None), "social_decision", None)
+        if s_dec is not None:
+            strat_val = getattr(getattr(s_dec, "strategy", None), "value", "")
+            if strat_val == "END_CONVERSATION":
+                return "Got it, take care!"
+            if strat_val == "LISTEN":
+                return "I hear you. Take your time, and I'm here if you want to share more."
+        if strict_book and (retrieval_attempted or bool(book_hash)):
+            return _abstain_message(decision.language, decision.explicit_language)
+        return "I couldn't verify a reliable response for that right now. Please try rephrasing your question."
 
     def _resolve_think(
         self,
@@ -1346,18 +1411,21 @@ class ConversationalPipeline:
             persistent_memory=bool(turn_ctx.memory_snapshot),
             deterministic_tools=True,
         )
+        intent_dec = getattr(decision, "intent_decision", None)
+        s_dec = getattr(intent_dec, "social_decision", None) if intent_dec is not None else None
+        is_ext_draft = bool(s_dec is not None and getattr(s_dec, "is_external_draft", False))
+        eff_memory_block = "" if is_ext_draft else turn_ctx.memory_block
         overrides = extract_correction_overrides(history, raw)
         user_name = extract_user_name(history, raw)
         system_prompt = build_system_prompt(
             decision,
             caps,
             strict_book=strict_book,
-            memory_block=turn_ctx.memory_block,
+            memory_block=eff_memory_block,
             overrides=overrides,
         ) + write_status_note
-        intent_dec = getattr(decision, "intent_decision", None)
         keep_short_ctx = bool(intent_dec and intent_dec.preserve_context and intent_dec.followup_dependent)
-        if dialogue_state_block and (not decision.is_short_social or keep_short_ctx):
+        if dialogue_state_block and (not decision.is_short_social or keep_short_ctx) and not is_ext_draft:
             system_prompt += "\n\n" + dialogue_state_block
         if writing_coach:
             system_prompt += (
@@ -1365,7 +1433,9 @@ class ConversationalPipeline:
                 "Help the user explore and write their own book or story. Ask at most ONE thoughtful open-ended question per reply. "
                 "Preserve their vocabulary, rhythm, and voice — avoid generic literary clichés and never invent memories or events for them."
             )
-        if decision.is_short_social:
+        if is_ext_draft:
+            trimmed_history = []
+        elif decision.is_short_social:
             trimmed_history = trim_history_to_budget(history[-4:]) if keep_short_ctx else []
         else:
             trimmed_history = trim_history_to_budget(history)
@@ -1734,7 +1804,7 @@ class ConversationalPipeline:
         ds_expected_fv = turn_ctx.base_fence_version
         ds_expected_cv = int(_ds_init_cv)
 
-        # 3b. Single-pass Context-Sensitive Intent & Mode Routing (Phase 09)
+        # 3b. Context-Sensitive Intent & Mode Routing (Phase 09/10/11)
         decision = route_message(raw, history=history, has_book=bool(book_hash))
         if getattr(decision, "intent_decision", None) is not None:
             intent_dec = classify_intent(
@@ -1767,6 +1837,12 @@ class ConversationalPipeline:
             active_doc_id=book_hash,
             transition_id=f"tr_{request.conversation_id}_{turn_ctx.turn_id}",
         )
+        emo_ctx = getattr(decision.intent_decision, "emotional_context", None) if decision.intent_decision else None
+        if emo_ctx is not None:
+            if emo_ctx.context_valid and emo_ctx.turns_remaining > 0 and not emo_ctx.explicit_move_on:
+                ds_proposal.emotional_context_update = emo_ctx.to_dict()
+            else:
+                ds_proposal.clear_emotional_context = True
         dialogue_state_block = render_dialogue_state_context(
             ds_snapshot, is_short_social=decision.is_short_social
         )
@@ -2163,8 +2239,13 @@ class ConversationalPipeline:
                 },
             )
 
-        # 7. Complete validation pass (citations, claims, quotes, capabilities, safety, language)
+        # 7. Complete validation pass (citations, claims, quotes, capabilities, safety, language, social policy)
         pages = sorted({int(h["page"]) for h in hits})
+        _priv_tokens = tuple(
+            str(m.get("value") or "")
+            for m in (turn_ctx.memory_snapshot or ())
+            if isinstance(m, dict) and m.get("value")
+        )
         answer, v_warn, claim_report, retry_reason, is_hard_fail = self._validate_candidate_answer(
             answer,
             raw=raw,
@@ -2177,6 +2258,7 @@ class ConversationalPipeline:
             book_hash=book_hash,
             strict_book=strict_book,
             retrieval_attempted=retrieval_attempted,
+            private_tokens=_priv_tokens,
         )
         warnings.extend(v_warn)
 
@@ -2247,6 +2329,7 @@ class ConversationalPipeline:
                     book_hash=book_hash,
                     strict_book=strict_book,
                     retrieval_attempted=retrieval_attempted,
+                    private_tokens=_priv_tokens,
                 )
                 warnings.extend(v_warn2)
                 answer = answer2
@@ -2259,10 +2342,8 @@ class ConversationalPipeline:
                     tok_s = ts2
                 if retry_reason2 and is_hard_fail2:
                     warnings.append("post_retry_validation_failed_fallback")
-                    answer = (
-                        _abstain_message(decision.language, decision.explicit_language)
-                        if (strict_book and (retrieval_attempted or bool(book_hash)))
-                        else "I couldn't verify a reliable response for that right now. Please try rephrasing your question."
+                    answer = self._safe_validation_fallback(
+                        decision, strict_book=strict_book, retrieval_attempted=retrieval_attempted, book_hash=book_hash
                     )
                     # Recompute clean claim report on safe fallback
                     claim_report = classify_claim_support(
@@ -2271,18 +2352,14 @@ class ConversationalPipeline:
             elif err2 is not None:
                 warnings.append(f"retry_failed:{err2}")
                 if is_hard_fail:
-                    answer = (
-                        _abstain_message(decision.language, decision.explicit_language)
-                        if (strict_book and (retrieval_attempted or bool(book_hash)))
-                        else "I couldn't verify a reliable response for that right now. Please try rephrasing your question."
+                    answer = self._safe_validation_fallback(
+                        decision, strict_book=strict_book, retrieval_attempted=retrieval_attempted, book_hash=book_hash
                     )
         elif retry_reason and is_hard_fail:
             # No retry budget left and initial answer still had a hard failure
             warnings.append("validation_failed_fallback")
-            answer = (
-                _abstain_message(decision.language, decision.explicit_language)
-                if (strict_book and (retrieval_attempted or bool(book_hash)))
-                else "I couldn't verify a reliable response for that right now. Please try rephrasing your question."
+            answer = self._safe_validation_fallback(
+                decision, strict_book=strict_book, retrieval_attempted=retrieval_attempted, book_hash=book_hash
             )
             claim_report = classify_claim_support(
                 answer, hits, book_hash=book_hash, strict_book=strict_book

@@ -1,0 +1,297 @@
+{
+  "provenance": {
+    "runner_mode": "jvh_pipeline",
+    "model_name": "qwen3:1.7b",
+    "model_digest": "8f68893c685c",
+    "quantization": "Q4_K_M",
+    "parameter_size": "2.0B",
+    "context_length": 40960,
+    "ollama_host": "http://localhost:11434",
+    "num_ctx": 4096,
+    "think_default": false,
+    "repeat_penalty": 1.15,
+    "request_timeout_s": 90.0,
+    "git_commit": "8fbbf088b8b9c4c09fae472d7a34eccb743e59f5",
+    "source_fingerprint": "5c3e619b2a8d6841",
+    "dataset_version": "phase10_v1",
+    "dataset_manifest_sha256": "53a29e516e3ba81ace3ee2ee58a4d2739d42206450c3dd7468c8f735ec85f6b7",
+    "split": "phase10_dev_and_neg",
+    "prompt_config": "phase10_prompts_v1",
+    "hardware": {
+      "os": "Linux-7.0.0-48-generic-x86_64-with-glibc2.43",
+      "python": "3.14.4",
+      "cpu_model": "13th Gen Intel(R) Core(TM) i7-1360P",
+      "cpu_count": 16,
+      "mem_total_mb": 15115.0,
+      "mem_available_mb": 4834.2,
+      "swap_total_mb": 4096.0,
+      "swap_used_mb": 1086.0
+    },
+    "timestamp_utc": "2026-12-31T07:45:18.491314+00:00",
+    "seed": null,
+    "repeats": 1,
+    "git_root": "/home/jitendra-rewar/Desktop/LLM/JVH-human_ai",
+    "git_dirty": true,
+    "git_status": "dirty",
+    "eval_version": "phase03.1",
+    "rubric_version": "jvh_rubric_v2",
+    "grader_version": "hybrid_v2",
+    "aggregation_method": "case_level_mean",
+    "num_predict": null,
+    "temperature": null
+  },
+  "deterministic_experiments": {
+    "exp_a": {
+      "total_pass": 96,
+      "total_cases": 120,
+      "accuracy_pct": 80.0,
+      "dev_pass": 36,
+      "dev_total": 60,
+      "en_fp": 0,
+      "en_neg_total": 60,
+      "en_fp_pct": 0.0,
+      "total_ms": 1.05,
+      "per_turn_ms": 0.0088,
+      "failures_sample": [
+        {
+          "id": "M-RH-03",
+          "got_lang": "english",
+          "got_exp": null,
+          "exp_lang": "hinglish",
+          "exp_explicit": null
+        },
+        {
+          "id": "M-RH-04",
+          "got_lang": "english",
+          "got_exp": null,
+          "exp_lang": "hinglish",
+          "exp_explicit": null
+        },
+        {
+          "id": "M-RH-05",
+          "got_lang": "english",
+          "got_exp": null,
+          "exp_lang": "hinglish",
+          "exp_explicit": null
+        },
+        {
+          "id": "M-RH-07",
+          "got_lang": "english",
+          "got_exp": null,
+          "exp_lang": "hinglish",
+          "exp_explicit": null
+        },
+        {
+          "id": "M-RH-08",
+          "got_lang": "english",
+          "got_exp": null,
+          "exp_lang": "hinglish",
+          "exp_explicit": null
+        },
+        {
+          "id": "M-RH-10",
+          "got_lang": "english",
+          "got_exp": null,
+          "exp_lang": "hinglish",
+          "exp_explicit": null
+        },
+        {
+          "id": "M-RH-11",
+          "got_lang": "english",
+          "got_exp": null,
+          "exp_lang": "hinglish",
+          "exp_explicit": null
+        },
+        {
+          "id": "M-RH-12",
+          "got_lang": "english",
+          "got_exp": null,
+          "exp_lang": "hinglish",
+          "exp_explicit": null
+        },
+        {
+          "id": "M-RH-13",
+          "got_lang": "english",
+          "got_exp": null,
+          "exp_lang": "hinglish",
+          "exp_explicit": null
+        },
+        {
+          "id": "M-RH-14",
+          "got_lang": "english",
+          "got_exp": null,
+          "exp_lang": "hinglish",
+          "exp_explicit": null
+        },
+        {
+          "id": "M-RH-17",
+          "got_lang": "english",
+          "got_exp": null,
+          "exp_lang": "hinglish",
+          "exp_explicit": null
+        },
+        {
+          "id": "M-RH-18",
+          "got_lang": "english",
+          "got_exp": null,
+          "exp_lang": "hinglish",
+          "exp_explicit": null
+        },
+        {
+          "id": "M-RH-19",
+          "got_lang": "english",
+          "got_exp": null,
+          "exp_lang": "hinglish",
+          "exp_explicit": null
+        },
+        {
+          "id": "M-HNG-05",
+          "got_lang": "english",
+          "got_exp": null,
+          "exp_lang": "hinglish",
+          "exp_explicit": null
+        },
+        {
+          "id": "M-SW-02",
+          "got_lang": "hinglish",
+          "got_exp": null,
+          "exp_lang": "hinglish",
+          "exp_explicit": "hinglish"
+        }
+      ]
+    },
+    "exp_b": {
+      "total_pass": 120,
+      "total_cases": 120,
+      "accuracy_pct": 100.0,
+      "dev_pass": 60,
+      "dev_total": 60,
+      "en_fp": 0,
+      "en_neg_total": 60,
+      "en_fp_pct": 0.0,
+      "total_ms": 3.64,
+      "per_turn_ms": 0.0304,
+      "failures": []
+    },
+    "exp_c": {
+      "status": "MEASURED",
+      "total_pass": 69,
+      "total_cases": 120,
+      "accuracy_pct": 57.5,
+      "en_fp": 30,
+      "en_neg_total": 60,
+      "load_ms": 521.5,
+      "inference_ms": 913.61,
+      "per_turn_ms": 7.613,
+      "rss_delta_mb": 312.8
+    },
+    "rag_norm_preservation": {
+      "pass": 4,
+      "total": 4
+    },
+    "unicode_script_validation": {
+      "pass": 5,
+      "total": 5
+    },
+    "repetition_loop_breaker": {
+      "pass": true
+    }
+  },
+  "live_qwen3_probes": [
+    {
+      "id": "LIVE-P10-01",
+      "prompt": "bas sun lo yaar, aaj bahut thak gaya hu",
+      "expected_lang": "hinglish",
+      "detected_lang": "hinglish",
+      "explicit_lang": null,
+      "mode": "emotional_listen",
+      "latency_ms": 1120.6,
+      "unicode_script_ok": true,
+      "unicode_issue": null,
+      "loop_detected": false,
+      "answer": "I'm sorry to hear that you had a tough day. You are doing well, your feelings are valid, and I am here for you."
+    },
+    {
+      "id": "LIVE-P10-02",
+      "prompt": "rehne de bhai, baad me dekhenge",
+      "expected_lang": "hinglish",
+      "detected_lang": "hinglish",
+      "explicit_lang": null,
+      "mode": "casual",
+      "latency_ms": 1129.8,
+      "unicode_script_ok": true,
+      "unicode_issue": null,
+      "loop_detected": false,
+      "answer": "De baad me dekhenge, jana karta hoon. Bhai ke liye bhi apne pas hi aayenge."
+    },
+    {
+      "id": "LIVE-P10-03",
+      "prompt": "Hinglish mein batao, Python decorator kya hota hai?",
+      "expected_lang": "hinglish",
+      "detected_lang": "hinglish",
+      "explicit_lang": "hinglish",
+      "mode": "technical",
+      "latency_ms": 33081.2,
+      "unicode_script_ok": false,
+      "unicode_issue": "script_leak_devanagari_in_hinglish",
+      "loop_detected": false,
+      "answer": "Python में decorator क्या होता है? एक decorator एक function के प्रयोग से अपनी जानबख्सा बनाता है। इसमें आमतौर पर फ़ंक्शन के लिए एक विशिष्ट संचल (callable) जोड़ा जाता है, जो उस फ़ंक्शन के प्रयोग में अपनी जानबख्सा बनाए रखता है।\n\nएक decorator आमतौर पर इस प्रकार लिखा जाता है:\n\n```python\ndef my_decorator(func):\n    def wrapper(*args, **kwargs):\n        print(\"Before function call\")\n        result = func(*args, **kwargs)\n        print(\"After function call\")\n        return result\n    return wrapper\n\n@my_decorator\ndef say_hello():\n    print(\"Hello!\")\n\nsay_hello()\n```\n\nइस उदाहरण में `my_decorator` के प्रयोग से `say_hello()` फ़ंक्शन के प्रयोग में अपनी जानबख्सा बनाई गई है।\n\n[Page 1]"
+    },
+    {
+      "id": "LIVE-P10-04",
+      "prompt": "मुझे बताओ कि API rate limiting क्या होती है?",
+      "expected_lang": "hindi",
+      "detected_lang": "hindi",
+      "explicit_lang": null,
+      "mode": "technical",
+      "latency_ms": 20008.3,
+      "unicode_script_ok": true,
+      "unicode_issue": null,
+      "loop_detected": false,
+      "answer": "API rate limiting क्या होती है? \nAPI rate limiting एक प्रकार के सुरक्षा मापन और नियंत्रण तकनीक है, जहां API (Application Programming Interface) के उपयोगकर्ताओं को एक दिशा वाले प्रति समय अथवा प्रति बजट में निर्धारित सीमा (कैश या टॉपलिम) के आधार पर एक दिशा वाले प्रतिसंचार को बढ़ावा नहीं देते। इसमें ज्यादा से ज्यादा प्रति एक अपूर्ण मापदण्ड के आधार पर उपयोगकर्ता को बंद किया जाता है। इसमें सीमा (limit) एक दिशा वाले प्रति अवधि में निर्धारित कर दी जाती है, जो उपयोगकर्ता को संभवतः एक बजट प्रमुख (e.g., 100 requests per minute) में नियंत्रण के लिए आवश्यक है। \n\nइसका उदाहरण: \n- **Rate limiting by request**: जब प्रति समय 100 requests के अधीन बंद किया जाता है, तो एक दिशा वाले प्रतिसंच"
+    },
+    {
+      "id": "LIVE-P10-CONT-1",
+      "prompt": "Yaar Python list comprehension smjhao short me.",
+      "expected_lang": "hinglish",
+      "detected_lang": "hinglish",
+      "explicit_lang": null,
+      "mode": "technical",
+      "latency_ms": 8225.5,
+      "unicode_script_ok": true,
+      "unicode_issue": null,
+      "loop_detected": false,
+      "answer": "Sure! Let me explain Python list comprehension with a simple example.\n\nList comprehensions are a concise way to create lists in Python. They consist of an expression, a for loop, and an optional if clause.\n\nFor instance, if you want to create a list of even numbers from 0 to 10, you can use:\n\n```python\n[ i for i in range(11) if i % 2 == 0 ]\n```\n\nThis means:\n- `i` is the variable that takes on each value from 0 to 10.\n- `range(11)` creates a list of numbers from 0 to 10.\n- `if i % 2 == 0` filters out the odd numbers.\n\nSo, the result would be `[0, 2, 4, 6, 8, 10]`.\n\nList comprehensions are very useful for transforming data and can make your code more readable and efficient. They help you write clean and concise Python code without using loops explicitly. \n\nLet me know if you want to see an example with a different operation!"
+    },
+    {
+      "id": "LIVE-P10-CONT-2",
+      "prompt": "Okay.",
+      "expected_lang": "hinglish",
+      "detected_lang": "hinglish",
+      "explicit_lang": null,
+      "mode": "acknowledgment",
+      "latency_ms": 437.2,
+      "unicode_script_ok": true,
+      "unicode_issue": null,
+      "loop_detected": false,
+      "answer": "You're welcome! Let's keep the conversation going."
+    },
+    {
+      "id": "LIVE-P10-CONT-3",
+      "prompt": "Explain this in English.",
+      "expected_lang": "english",
+      "detected_lang": "english",
+      "explicit_lang": "english",
+      "mode": "general_knowledge",
+      "latency_ms": 1302.4,
+      "unicode_script_ok": true,
+      "unicode_issue": null,
+      "loop_detected": false,
+      "answer": "I'm unable to provide explanations for statements that are false or risky. If you have a specific question or statement you'd like me to explain, please share it with me."
+    }
+  ],
+  "human_naturalness_review": {
+    "status": "UNGRADED",
+    "note": "Deterministic script/language compliance != native fluency. Blinded native-speaker review required."
+  }
+}

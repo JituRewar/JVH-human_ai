@@ -25,7 +25,7 @@ import time
 from typing import Any
 import uuid
 
-from .language import detect_explicit_language_request, detect_language, detect_register, normalize_for_routing
+from .language import analyze_language_context, detect_explicit_language_request, detect_language, detect_register, normalize_for_routing
 from .memory import MemoryScope, MemoryStore
 
 
@@ -287,6 +287,8 @@ class DialogueState:
     last_transition_id: str = ""
     applied_transition_ids: list[str] = field(default_factory=list)
     invalidated: bool = False
+    # Session-only temporary emotional context (never persisted to memory/checkpoints)
+    emotional_context: dict[str, Any] | None = None
 
     def is_expired(self, now: float | None = None) -> bool:
         ts = time.time() if now is None else now
@@ -310,8 +312,16 @@ class DialogueState:
             self.explicit_user_intent = None
             if self.active_task and self.active_task.status in (TaskStatus.COMPLETED, TaskStatus.CANCELLED):
                 self.active_task = None
+            self.emotional_context = None
             self.context_expires_at = 0.0
             pruned.append("expired_ephemeral_cues")
+        elif self.emotional_context is not None:
+            exp = float(self.emotional_context.get("expires_at") or 0.0)
+            rem = int(self.emotional_context.get("turns_remaining") or 0)
+            valid = bool(self.emotional_context.get("context_valid", False))
+            if not valid or rem <= 0 or (exp > 0.0 and ts >= exp):
+                self.emotional_context = None
+                pruned.append("expired_emotional_context")
         return pruned
 
     def owner_key(self) -> tuple[str, str]:
@@ -434,6 +444,8 @@ class TransitionProposal:
     answer_completion: AnswerCompletionState | None = None
     preserve_context: bool = False
     is_ambiguous_reference: bool = False
+    emotional_context_update: dict[str, Any] | None = None
+    clear_emotional_context: bool = False
 
 
 @dataclass
@@ -541,9 +553,10 @@ def classify_transition(
     raw = (user_text or "").strip()
     norm = normalize_for_routing(raw)
     low = raw.lower()
-    lang = detect_language(raw)
-    explicit_lang = detect_explicit_language_request(raw)
-    reg = detect_register(raw)
+    lang_ctx = analyze_language_context(raw, previous_language=state.language)
+    lang = lang_ctx.response_language
+    explicit_lang = lang_ctx.explicit_requested_language
+    reg = lang_ctx.register.value if lang_ctx.resolution_source != "conversation_continuity" else state.register
     tid = transition_id or _make_id("tr")
     doc_id = active_doc_id if active_doc_id is not None else state.active_doc_id
 
@@ -917,6 +930,7 @@ def apply_transition(
         nxt.active_task = None
         nxt.paused_tasks.clear()
         nxt.pending_question = None
+        nxt.emotional_context = None
         nxt.pending_clarification = None
         nxt.pending_action = None
         nxt.previous_assistant_action = None
@@ -1122,6 +1136,10 @@ def apply_transition(
         nxt.previous_assistant_action = _clip(proposal.previous_assistant_action, MAX_CUE_CHARS)
     if proposal.answer_completion is not None:
         nxt.answer_completion = proposal.answer_completion
+    if proposal.clear_emotional_context or tr == TransitionType.RESET_SESSION:
+        nxt.emotional_context = None
+    elif proposal.emotional_context_update is not None:
+        nxt.emotional_context = dict(proposal.emotional_context_update)
     nxt.state_version += 1
     nxt.context_expires_at = ts + DEFAULT_CONTEXT_TTL_SECONDS
     nxt.last_transition = tr.value
@@ -1400,6 +1418,7 @@ class DialogueStateStore:
                     st.pending_action = None
                     st.previous_assistant_action = None
                     st.explicit_user_intent = None
+                    st.emotional_context = None
                     st.invalidated = True
                     st.lifecycle = DialogueLifecycle.IDLE
                     modified = True
@@ -1458,6 +1477,9 @@ class DialogueStateStore:
                                 modified = True
                 if int(new_fence_version) > st.deletion_fence_version:
                     st.deletion_fence_version = int(new_fence_version)
+                    # Deletion always invalidates temporary emotional context so forgotten info cannot resurface
+                    if st.emotional_context is not None:
+                        st.emotional_context = None
                     modified = True
                 if modified:
                     st.state_version += 1
