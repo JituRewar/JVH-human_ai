@@ -1838,3 +1838,91 @@ Before deciding whether *any* gap requires fine-tuning, run **identical prompts*
 - **Condition A:** Unmodified `Qwen3.6 35B UD-IQ2_XXS` (after fixing the broken Modelfile stop token — see Day 4 `NEW-001/002`) with no JVH prompts/validators.
 - **Condition B:** Same model + unified `jvh.pipeline` (Day 5 P0 fixes).
 - **Condition C:** Same comparison on `qwen3:14b (Q4_K_M)` to isolate **quantization degradation (`IQ2_XXS`)** vs **base model capability** vs **application architecture**!
+
+---
+---
+
+# PART VII — Post-PR#4 Live Re-Audit, Exact 162-Feature Reconciliation & Weighted Priority Ranking (`HEAD: 46c855a`)
+
+> **Added:** 2026-12-31 **after** merging remote PR #4 (`a8e3a1b` — `resolving gaps`, merged at `46c855a`).  
+> **Why this section matters:** Parts I–VI audited pre-PR#4 code. Re-inspecting live `HEAD: 46c855a` confirms that **Phases 00–05 are now `IMPLEMENTED_VERIFIED`** in `implementation/JVH_IMPLEMENTATION_TRACKER.md`, closing `DAY5-COMBINED-004` (`app.py` split-architecture defect) and `IND-01..04`, `IND-08..10` — while **Phases 06–24 remain `NOT_STARTED`**, meaning the Day 5 behavioral/conversational/writing/RAG gaps are still open!
+
+---
+
+## 61. Post-PR#4 Repository State Reconciliation `[SRC]`
+
+### 61.1 What PR #4 (`a8e3a1b`) Closed (Do NOT Re-Do!)
+| Item | Status at `46c855a` | Verified Evidence |
+|---|---|---|
+| **`DAY5-COMBINED-004` (`app.py` unified)** | **`IMPLEMENTED_AND_VERIFIED`** | `app.py:11–14` now routes via `jvh.contracts.ConversationRequest`, `jvh.memory.MemoryConsentError`/`MemoryScope`, and `rag.handle_request` (legacy `conversation_style.py`, `memory.py`, `multilingual.py` imports **removed**; only `continuation.ContinuationState` remains). |
+| **`IND-01` & `IND-02` (RAG filters)** | **`IMPLEMENTED_AND_VERIFIED`** | Per-candidate relevance filter + distinct `bm25_score` (`PHASE_04_REPORT.md`). |
+| **`IND-03` & `IND-04` (Eval & Citation)** | **`IMPLEMENTED_AND_VERIFIED`** | Fail-closed missing held-out check + empty `valid_pages` citation stripping + full post-retry validation. |
+| **`IND-08`, `IND-09`, `IND-10`** | **`IMPLEMENTED_AND_VERIFIED`** | PDF switch clears chat + rotates `conversation_id`; UI consent/forget wired to SQLite `MemoryStore`; CI workflow, README, `requirements.txt`, `.gitignore`, `.env.example`, `jvh/doctor.py` added. |
+| **Phase 00–05** | **`IMPLEMENTED_VERIFIED`** | Tracked in `implementation/JVH_IMPLEMENTATION_TRACKER.md` *(note: P03.1 & P05.1 pending independent re-review).* |
+
+### 61.2 Still Open at `46c855a`
+- **`jvh/config.py:16`** still defaults `MODEL_NAME = os.environ.get("JVH_MODEL", "qwen3:1.7b")` (`DAY5-COMBINED-005`).
+- **`IND-05`** (stale `data/books/*/chunks.json` missing `doc_id` / uncleaned *W&P* cache), **`IND-06`** (`jvh/tools.py` hardcoded `default_year=2025`), **`IND-07`** (quoted-text tool false positive).
+- **Phases 06–24** in `implementation/JVH_IMPLEMENTATION_TRACKER.md` are **`NOT_STARTED`**; Phase 25 is **`BLOCKED_DATA`**.
+
+---
+
+## 62. Exact Original 162-Feature Status Breakdown (`FEAT-001`..`FEAT-162`) `[SRC]`
+
+Counted directly from `implementation/JVH_IMPLEMENTATION_TRACKER.md` (and cross-matched to `vijay_day4_improvemtn.md`):
+
+| Tracker Evidence Status | Exact Count | Share |
+|---|---:|---:|
+| `ACTIVE_VERIFIED` | **`12`** | `7.4%` |
+| `PARTIAL` | **`58`** | `35.8%` |
+| `NOT_STARTED` | **`58`** | `35.8%` |
+| `CONFIRMED_BUG` | **`26`** | `16.0%` |
+| `DEFERRED` | **`2`** | `1.2%` |
+| `BLOCKED_ENV` | **`2`** | `1.2%` |
+| `BLOCKED_DATA` | **`2`** | `1.2%` |
+| `NEEDS_EVAL` | **`1`** | `0.6%` |
+| `HYPOTHESIS` | **`1`** | `0.6%` |
+| **Total Original Features** | **`162`** | **`100.0%`** |
+
+---
+
+## 63. Weighted Priority Ranking of Open Unresolved Gaps (Out of 100)
+
+Formula: `Score = 20 × (0.25·U + 0.20·A + 0.20·E + 0.15·Q + 0.10·F + 0.05·C + 0.05·R)` (each criterion `0–5`).  
+*Weights:* User Impact (`25%`), Startup Alignment (`20%`), Actual Failure Evidence (`20%`), Expected Quality Gain (`15%`), Feasibility (`10%`), Efficiency (`5%`), Research Support (`5%`).
+
+| Rank | Gap ID | Short Title | U | A | E | Q | F | C | R | **Score** | Final Pri | Phase |
+|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|:---:|---|
+| **1** | `DAY5-ESC-016` | Roman-Hindi grief regex + sticky multi-turn grief window (`E-17`) | 5 | 5 | 5 | 5 | 5 | 5 | 5 | **`100.0`** | **P0** | P11 *(code now; DPO later)* |
+| **2** | `DAY5-PREF-001..003` | Recency preference reminder + relevance filter + `current > old` | 5 | 5 | 5 | 5 | 5 | 5 | 5 | **`100.0`** | **P0** | P06 / P15 |
+| **3** | `DAY5-COMBINED-001` | `Validate Feeling ≠ Validate Action` tie-breaker + `ESC-002/003/004/013` + `ELE-001/003/006` | 5 | 5 | 4 | 5 | 5 | 5 | 5 | **`96.0`** | **P0** | P11 / P12 |
+| **4** | `DAY5-CLMB-001,002,005` | Fix `not history` ambiguity blind spot + 3-way `direct/assume/clarify_once` | 5 | 5 | 4 | 4 | 5 | 5 | 5 | **`93.0`** | **P0** | P09 / P12 |
+| **5** | `DAY5-CA-002,003` | Minimal-edit token-diff guard + `user/ai_suggestion/user_edited_ai` provenance | 4 | 5 | 4 | 5 | 5 | 5 | 4 | **`90.0`** | **P0** | P14 |
+| **6** | `DAY5-MC-001,002,004` | Instruction scope/expiration + draft version slot + wire `ContinuationState` | 4 | 5 | 4 | 4 | 4 | 5 | 5 | **`86.0`** | **P0** | P08 / P21 |
+| **7** | `DAY5-LQ-001,002` + `IND-05` | Re-index stale *W&P* cache (`doc_id`) + entity isolation (`R-DEV-03`) | 4 | 4 | 5 | 4 | 4 | 4 | 4 | **`84.0`** | **P0** | P19 |
+| **8** | `DAY5-CMIX-001` | Expand `jvh/language.py` Hinglish input markers w/ noise guards (`GAP-027`) | 4 | 4 | 5 | 4 | 5 | 5 | 4 | **`87.0`** | **P0** | P10 |
+| **9** | `DAY5-COMBINED-005` | Update stale `qwen3:1.7b` default in `jvh/config.py:16` *(env-overridable)* | 4 | 4 | 5 | 3 | 5 | 5 | 3 | **`83.0`** | **P0** | P01 follow-up |
+| **10** | `DAY5-WB-001,003` | 5-criterion clean JSON writing eval (`temp=0`, zero `eval()`) + wire stylometry | 3 | 5 | 4 | 4 | 4 | 4 | 5 | **`80.0`** | **P1** | P14 / P25 |
+| **11** | `DAY5-ELE-004` | Paired-perspective moral consistency eval (`40` pairs) & speaker-invariant prompt | 4 | 4 | 3 | 4 | 4 | 4 | 5 | **`77.0`** | **P1** | P12 / P25 |
+| **12** | `DAY5-PREF-004..006` | SQLite `scope`/`confidence`/`expires_at` + implicit-pref confirm gate | 4 | 4 | 3 | 4 | 4 | 4 | 4 | **`76.0`** | **P1** | P06 / P07 |
+| **13** | `DAY5-COMBINED-007` | Multi-turn pushback anti-cave / stance-stability tracker | 3 | 4 | 3 | 4 | 4 | 5 | 4 | **`72.0`** | **P1** | P08 / P12 |
+| **14** | `DAY5-CMIX-002` | Hinglish-input → English-output comprehension eval (no BLEU/ROUGE) | 3 | 4 | 3 | 3 | 5 | 5 | 5 | **`72.0`** | **P1** | P10 / P25 |
+| **15** | `DAY5-STYLE-001,002` | Offline `StyleDistance`/`CISR` voice check + rhythm-variance diagnostic | 3 | 4 | 2 | 3 | 4 | 4 | 5 | **`65.0`** | **P2** | P14 / P25 |
+| **16** | `DAY5-ESC-009,012` | Session-only distress trajectory + strategy repeat-breaker | 3 | 3 | 2 | 3 | 4 | 5 | 4 | **`61.0`** | **P2** | P11 / P12 |
+| **17** | `DAY5-ESC-016` (DPO) + `ELE-008,011` | Cloud-GPU QLoRA SFT+DPO after `≥500–1,000` reviewed original EN/Hinglish rows | 5 | 5 | 5 | 5 | 2 | 1 | 5 | **`82.0`** | **P2 (BLOCKED_DATA)** | P25 |
+
+*(Sorted note: `DAY5-COMBINED-004` is **removed from open ranking** because PR #4 already unified `app.py`!)*
+
+---
+
+## 64. Final Post-PR#4 Next-Action Order
+
+1. **Immediate (Top 5 — Zero Training):** `DAY5-ESC-016` (code half) · `DAY5-PREF-001..003` · `DAY5-COMBINED-001` (`ESC-002..004,013` + `ELE-001,003,006`) · `DAY5-CLMB-001,002,005` · `DAY5-CMIX-001` *(+ `DAY5-COMBINED-005` default model note)*.
+2. **Short-Term (Next 5 — Existing Phases 08/14/19/21):** `DAY5-CA-002,003` · `DAY5-MC-001,002,004` · `DAY5-LQ-001,002` (`IND-05`) · `IND-06`/`IND-07` (`jvh/tools.py`) · `DAY5-WB-001,003`.
+3. **Medium-Term (Data & Controlled Eval):** Complete human review of existing `82` rows → grow `datasets/reviewed/` to `500–1,000` original commercial-safe EN-first (+ Hinglish input) pairs → run controlled **`Base 35B` vs `Existing JVH` vs `Improved JVH` vs `14B Q4`** benchmark on the locked `510`-prompt suite (`pass@1` separate from `pass@k`, blind human preference).
+4. **Deferred (Requires `GO` Gate):** Cloud-GPU QLoRA SFT+DPO (`P25`), offline `StyleDistance`/`CISR`, active humour engine (do **not** build), full Hinglish generation fine-tuning (keep **English-first**).
+
+### Commercially Usable Datasets Verified Across All 11 Sources
+- **Code/Prompt/Interface safe (verify 3P inputs):** `ELEPHANT` (`CC0 1.0`, avoid raw Reddit), `WritingBench` (`Apache 2.0`), `CoAuthor` interface (`MIT`), `StyleSurvey` (`CC0 1.0`, tools vary).
+- **Non-commercial / research-only (do NOT train commercial JVH weights):** `ESConv` (`CC BY-NC 4.0`), `PrefEval` (`CC BY-NC 4.0`), `LiteraryQA` (`CC BY-NC 4.0` / `NC-SA 4.0` + Gutenberg), `L3Cube code-mixed-nlp` (`CC BY-NC-SA 4.0`), `CLAMBER` (no `LICENSE` file), `MultiChallenge` (no `LICENSE` file in root — verify HF card).
+- **Primary commercial-safe training asset:** **JVH Original Consented Dataset** (`datasets/reviewed/` — currently **`0` approved rows**).
