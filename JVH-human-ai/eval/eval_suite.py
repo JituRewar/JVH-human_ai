@@ -515,37 +515,41 @@ def run_eval(mode: str, split: str, out_path: Path) -> None:
         cases.extend(HELDOUT_CASES)
 
     if mode == "baseline":
-        import rag
-
-        def call_fn(prompt: str, history: list[dict[str, str]], with_book: bool) -> dict[str, Any]:
-            t0 = time.perf_counter()
-            if with_book:
-                res = rag.ask_book(BOOK_HASH, prompt, history=history, strict=False)
-                used_ret = bool(res.get("sources"))
-            else:
-                res = rag.chat_general(prompt, history=history)
-                used_ret = False
-            dt = (time.perf_counter() - t0) * 1000.0
-            return {
-                "answer": res.get("answer", ""),
-                "used_retrieval": used_ret,
-                "sources_count": len(res.get("sources", [])),
-                "truncated": res.get("truncated", False),
-                "latency_ms": round(dt, 1),
-                "mode": "legacy_book" if with_book else "legacy_general",
-            }
+        raise RuntimeError(
+            "BLOCKED_IDENTICAL_PIPELINE: Legacy pre-Phase-02 baseline wrappers (rag.ask_book / rag.chat_general) "
+            "now delegate to ConversationalPipeline.handle(), so '--mode baseline' would compare the same code "
+            "against itself. Use 'python -m jvh.evaluation.runner --mode raw_ollama' for the fair raw model baseline, "
+            "or inspect immutable archived eval/baseline_results.json (legacy provenance unrecorded)."
+        )
     else:
+        import tempfile
+
+        from jvh.contracts import ConversationRequest
+        from jvh.memory import MemoryStore, generate_ephemeral_identity
         from jvh.pipeline import ConversationalPipeline
 
-        pipe = ConversationalPipeline(user_id="eval_user", profile_id="eval_profile")
+        eval_td = tempfile.TemporaryDirectory(prefix="jvh_eval_")
+        eval_uid, eval_pid, eval_cid = generate_ephemeral_identity(prefix="eval")
+        pipe = ConversationalPipeline(
+            user_id=eval_uid,
+            profile_id=eval_pid,
+            memory_store=MemoryStore(db_path=Path(eval_td.name) / "eval_mem.db"),
+        )
+        active_cfg = pipe.config
 
         def call_fn(prompt: str, history: list[dict[str, str]], with_book: bool) -> dict[str, Any]:
-            res = pipe.respond(
-                prompt,
-                history=history,
+            req = ConversationRequest(
+                message=prompt,
+                user_id=eval_uid,
+                profile_id=eval_pid,
+                conversation_id=eval_cid,
+                history=list(history),
                 book_hash=BOOK_HASH if with_book else None,
                 strict_book=False,
+                interaction_mode="pdf" if with_book else "chat",
+                memory_consent=False,
             )
+            res = pipe.handle(req).to_dict()
             return {
                 "answer": res["answer"],
                 "used_retrieval": bool(res.get("retrieval_used")),
@@ -615,9 +619,32 @@ def run_eval(mode: str, split: str, out_path: Path) -> None:
 
     latencies = [r["latency_ms"] for r in results]
     avg_lat = round(sum(latencies) / len(latencies), 1) if latencies else 0.0
+    from jvh.config import get_runtime_config, probe_ollama_runtime
+    from jvh.evaluation.provenance import compute_source_fingerprint
+
+    cfg = locals().get("active_cfg") or get_runtime_config()
+    digest = "unavailable"
+    quant = "unavailable"
+    try:
+        import ollama
+
+        caps = probe_ollama_runtime(ollama.Client(host=cfg.ollama_host, timeout=cfg.request_timeout_s), cfg.model_name)
+        if caps.installed:
+            digest = caps.digest or "unknown"
+            quant = caps.quantization or "unknown"
+    except Exception:
+        digest = "probe_failed"
+        quant = "probe_failed"
     summary = {
         "mode": mode,
         "split": split,
+        "model": cfg.model_name,
+        "model_digest": digest,
+        "quantization": quant,
+        "source_fingerprint": compute_source_fingerprint(),
+        "ollama_host": cfg.ollama_host,
+        "num_ctx": cfg.num_ctx,
+        "think_default": cfg.think_default,
         "total_cases": len(results),
         "counts": counts,
         "pass_rate": round(100.0 * counts["PASS"] / max(1, len(results)), 1),
@@ -627,6 +654,7 @@ def run_eval(mode: str, split: str, out_path: Path) -> None:
     }
 
     payload = {
+        "runtime": cfg.to_provenance_dict(),
         "summary": summary,
         "results": results,
         "book_transition": transition_results,

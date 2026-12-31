@@ -1,0 +1,73 @@
+{
+  "experiment": "C_after_phase04",
+  "source_fingerprint": "a8cca2ef4ebaa3fa",
+  "passed": 10,
+  "total": 10,
+  "pass_rate_pct": 100.0,
+  "cases": {
+    "empty_retrieval_strict": {
+      "pass": true,
+      "calls": 0,
+      "answer": "I could not find this information in the uploaded book."
+    },
+    "forged_citation_empty_pages": {
+      "pass": true,
+      "cleaned": "Napoleon won.",
+      "removed": [
+        42
+      ]
+    },
+    "weak_top_strong_second": {
+      "pass": true,
+      "kept": 1
+    },
+    "sparse_only_exact_entity": {
+      "pass": true,
+      "kept": 1
+    },
+    "rrf_vs_dense_semantics": {
+      "pass": true,
+      "kept": 0
+    },
+    "doc_scope_isolation": {
+      "pass": true,
+      "kept": 0
+    },
+    "post_retry_full_revalidation": {
+      "pass": true,
+      "answer": "I could not find this information in the uploaded book.",
+      "warnings": [
+        "retry:Do NOT repeat any phrase or sentence. Gi",
+        "invalid_page_citations_stripped:[999]",
+        "post_retry_validation_failed_fallback"
+      ]
+    },
+    "compound_ack_no_rag": {
+      "pass": true,
+      "mode": "acknowledgment",
+      "retrieve": "none"
+    },
+    "unsupported_claim_valid_page": {
+      "pass": true,
+      "answer": "I could not find this information in the uploaded book.",
+      "warnings": [
+        "unsupported_claims:1",
+        "retry:One or more factual claims are unsupport",
+        "unsupported_claims:1",
+        "post_retry_validation_failed_fallback"
+      ]
+    },
+    "fabricated_direct_quote": {
+      "pass": true,
+      "answer": "I could not find this information in the uploaded book.",
+      "warnings": [
+        "unsupported_direct_quote:1",
+        "unsupported_claims:2",
+        "retry:A direct quotation did not match the ret",
+        "unsupported_direct_quote:1",
+        "unsupported_claims:2",
+        "post_retry_validation_failed_fallback"
+      ]
+    }
+  }
+}

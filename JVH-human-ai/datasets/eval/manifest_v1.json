@@ -1,0 +1,71 @@
+{
+  "schema_version": "jvh_eval_manifest_v1",
+  "dataset_version": "eval_v1",
+  "created_phase": "Phase 03",
+  "notes": "dev_v1, validation_v1, and locked_heldout_v1 are original synthetic JVH evaluation sets authored in Phase 03. locked_heldout_v1 is NEW and separately versioned; it does NOT replace or impersonate the missing historical held-out files listed below.",
+  "historical_missing_artifacts": [
+    {
+      "file": "evaluations/datasets/chat_heldout_test.jsonl",
+      "expected_rows": 50,
+      "expected_sha256_16": "203e622528862647",
+      "status": "MISSING_BLOCKED"
+    },
+    {
+      "file": "evaluations/datasets/rag_heldout_test.jsonl",
+      "expected_rows": 50,
+      "expected_sha256_16": "30b297b9b971bc1d",
+      "status": "MISSING_BLOCKED"
+    }
+  ],
+  "splits": {
+    "dev": {
+      "file": "dev_v1.jsonl",
+      "rows": 64,
+      "sha256": "499417b373bb0f3c8db7df678023cf9a32df6644c3b1ac9f546286425c2f2720",
+      "locked": false,
+      "purpose": "Development evaluation & regression slicing (all 25 categories)"
+    },
+    "validation": {
+      "file": "validation_v1.jsonl",
+      "rows": 15,
+      "sha256": "17075616eaae998edd6d026fa1c9d10ca0cd9d96d4d758e82d7ae31d133acc95",
+      "locked": false,
+      "purpose": "Unseen validation & generalization check (no tuning against locked test)"
+    },
+    "locked_heldout": {
+      "file": "locked_heldout_v1.jsonl",
+      "rows": 15,
+      "sha256": "ae2e2ea46b5727ac2319cec70482f190f2ec855d6e52e464e98cf14e262ba333",
+      "locked": true,
+      "human_stewardship_required": true,
+      "purpose": "NEW Phase 03 locked held-out test set v1 (DO NOT tune prompts/rules on these answers)"
+    }
+  },
+  "categories_covered_in_dev": [
+    "active_listening",
+    "author_voice_preservation",
+    "book_comprehension",
+    "contextual_followup",
+    "conversational_intent",
+    "emotional_intelligence",
+    "english_writing_quality",
+    "factual_accuracy",
+    "hallucination_uncertainty",
+    "instruction_following",
+    "latency_resource_efficiency",
+    "long_conversation_continuity",
+    "math_logical_reasoning",
+    "meaning_preservation_rewrite",
+    "memory_accuracy",
+    "memory_deletion_privacy",
+    "memory_relevance",
+    "multi_hop_reasoning",
+    "natural_conversation",
+    "natural_hindi",
+    "natural_hinglish",
+    "rag_citation_correctness",
+    "response_length_appropriateness",
+    "short_social_responses",
+    "topic_switching"
+  ]
+}

@@ -47,8 +47,9 @@ _FAREWELL_RE = re.compile(
     r"^(?:bye+|byee+|good\s*bye|good\s*night|goodnight|night|gn|see\s+you(?:\s+later|\s+soon)?|cya(?:\s+later)?|talk\s+(?:to\s+you\s+)?later|ttyl|gotta\s+(?:go|run)(?:[,\s]+(?:see\s+you(?:\s+later|\s+soon)?|cya(?:\s+later)?|bye|later))?|take\s+care|chalo\s+(?:bye|milte\s+hain)|ok(?:ay)?\s+bye|alvida)[!?. ]*$",
     re.I,
 )
+_ACK_SINGLE = r"(?:ok|okay|k|cool|got\s+it|thanks|thank\s+you|thx|tnx|thankyou|great|nice|awesome|alright|sure|understood|thik\s+hai|theek\s+hai|accha|acha|shukriya|dhanyawad)"
 _ACK_RE = re.compile(
-    r"^(?:ok|okay|k|cool|got\s+it|thanks|thank\s+you|thx|tnx|thankyou|great|nice|awesome|alright|sure|understood|thik\s+hai|theek\s+hai|accha|acha|shukriya|dhanyawad)(?:\s+(?:a\s+lot|so\s+much|bhai|yaar|jvh))?[!?. ]*$",
+    rf"^{_ACK_SINGLE}(?:[,\s]+{_ACK_SINGLE})*(?:\s+(?:a\s+lot|so\s+much|bhai|yaar|jvh))?[!?. ]*$",
     re.I,
 )
 

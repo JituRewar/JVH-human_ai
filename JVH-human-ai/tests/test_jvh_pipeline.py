@@ -171,8 +171,12 @@ class TestWhitespaceAndValidators(unittest.TestCase):
 
 class TestMemoryAndIsolation(unittest.TestCase):
     def test_sqlite_isolation_and_forget(self) -> None:
+        from jvh.memory import MemoryScope
+
         with tempfile.TemporaryDirectory() as tmp:
             store = MemoryStore(db_path=Path(tmp) / "mem.db")
+            store.set_consent(MemoryScope("alice", "personal"), allow_facts=True)
+            store.set_consent(MemoryScope("bob", "personal"), allow_facts=True)
             store.set_memory("alice", "personal", "city", "Jaipur")
             store.set_memory("bob", "personal", "city", "Delhi")
             self.assertEqual(store.get_memories("alice", "personal"), {"city": "Jaipur"})

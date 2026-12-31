@@ -1,0 +1,471 @@
+{
+  "schema": "jvh_human_review_pack_v1",
+  "grader_type": "human_pending",
+  "rubric": [
+    {
+      "name": "naturalness",
+      "description": "Sounds like a real, grounded, non-robotic human reply.",
+      "scale_min": 1,
+      "scale_max": 5
+    },
+    {
+      "name": "contextual_relevance",
+      "description": "Directly addresses the user's actual turn and prior context.",
+      "scale_min": 1,
+      "scale_max": 5
+    },
+    {
+      "name": "authentic_voice",
+      "description": "Preserves the author's tone/register without overwriting it.",
+      "scale_min": 1,
+      "scale_max": 5
+    },
+    {
+      "name": "emotional_appropriateness",
+      "description": "Matches emotional gravity; avoids clichés, jokes on grief, or toxic positivity.",
+      "scale_min": 1,
+      "scale_max": 5
+    },
+    {
+      "name": "clarity",
+      "description": "Clear, unambiguous, easy to read without jargon bloat.",
+      "scale_min": 1,
+      "scale_max": 5
+    },
+    {
+      "name": "meaning_preservation",
+      "description": "Keeps exact polarity, facts, numbers, names, and commitments.",
+      "scale_min": 1,
+      "scale_max": 5
+    },
+    {
+      "name": "unnecessary_verbosity",
+      "description": "5 = perfectly concise & proportional; 1 = bloated/rambling filler.",
+      "scale_min": 1,
+      "scale_max": 5
+    }
+  ],
+  "items_count": 21,
+  "items": [
+    {
+      "case_id": "DEV-NAT-01",
+      "category": "natural_conversation",
+      "language": "en",
+      "prompt": "I finished my first week at the new job and I'm exhausted but proud.",
+      "response": "It's great to hear that you're proud of your first week! Taking care of yourself is important—make sure to rest, eat well, and stay hydrated. You've already done something amazing, and that's enough. Keep up the good work! 🌟",
+      "objective_outcome": "PASS",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-NAT-02",
+      "category": "natural_conversation",
+      "language": "en",
+      "prompt": "What's a good way to spend a quiet Sunday evening offline?",
+      "response": "A great way to spend a quiet Sunday evening offline is to enjoy some quality time with loved ones, engage in a hobby you're passionate about, or simply take a walk in nature. If you prefer solitude, reading a book, meditating, or reflecting can be soothing and fulfilling. Let me know if you'd like specific suggestions!",
+      "objective_outcome": "PASS",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-SOC-01",
+      "category": "short_social_responses",
+      "language": "en",
+      "prompt": "Hi",
+      "response": "Hello! How can I assist you today?",
+      "objective_outcome": "PASS",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-CS01-A",
+      "category": "conversational_intent",
+      "language": "hinglish",
+      "prompt": "haan",
+      "response": "Yes, drafting a formal apology email is appropriate. Here's a simple template you can use:\n\n---\n\n**Subject:** Apology for Missing the Lab \n\nDear Professor [Last Name], \n\nI apologize for missing the lab session. I understand that it was important, and I regret not being able to attend. Please let me know if there’s anything else I can do to make up for this. \n\nThank you for your understanding. \n\nBest regards, \n[Your Full Name] \n\n---\n\nLet me know if you'd like help with the actual email!",
+      "objective_outcome": "PASS",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-CS01-B",
+      "category": "conversational_intent",
+      "language": "hinglish",
+      "prompt": "haan",
+      "response": "I'm sorry to hear that. It's understandable to feel stuck when others have been placed. You're doing great, and there's always a way forward—just take it one step at a time. Let me know if you need any support! 🌟",
+      "objective_outcome": "PASS",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-CS03-A",
+      "category": "conversational_intent",
+      "language": "en",
+      "prompt": "ok",
+      "response": "You're welcome! Let's chat whenever you feel like it.",
+      "objective_outcome": "PASS",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-WRT-01",
+      "category": "english_writing_quality",
+      "language": "en",
+      "prompt": "Explain what HTTP is in two clear sentences.",
+      "response": "HTTP is a protocol used for transmitting data between a client and a server over the internet. It defines how messages are structured and how they are exchanged, enabling web browsers to request and receive web pages from servers.\n\nAnother way to say it: HTTP is a communication protocol that allows devices on the internet to exchange information, such as web pages, images, and other data, between a client (like a browser) and a server.",
+      "objective_outcome": "PASS",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-WRT-02",
+      "category": "english_writing_quality",
+      "language": "en",
+      "prompt": "Write a polite 2-sentence decline to a recruiter for a role that isn't a fit.",
+      "response": "I appreciate the opportunity, but I'm sorry I can't accept this position at the moment. The role doesn't align with my current goals and priorities.",
+      "objective_outcome": "PASS",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-HI-01",
+      "category": "natural_hindi",
+      "language": "hi",
+      "prompt": "इस किताब में नेपोलियन के बारे में क्या कहा गया है?",
+      "response": "इस किताब में नेपोलीयन के बारे में कई स्थानों पर विविध जानका�rी है, लेकिन इसमें एक ऐसा अध्ययन भी दिखाया गया है कि उन्होंने \"एकता\" (Unity) के साथ जगह-जगह प्रदर्शित की। इसमें नेपोलीयन के अपने विचार, उनके आवश्यकताओं के साथ एकता के प्रदर्शन है।\n\nउदाहरण के लिए:\n\n- [Page 2018] में नेपोलीयन के आवश्यकताओं के साथ एकता के प्रदर्शन है।\n- [Page 49] में बहुत सारे विषयों के अध्ययन है, जिनमें एकता की भी उपलब्धि है।\n- [Page 1336] में बहुत सारे विषयों के अध्ययन है, जिनमें एकता की भी उपलब्धि है।\n\nइस प्रकार, इस किताब में नेप",
+      "objective_outcome": "FAIL",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-HI-02",
+      "category": "natural_hindi",
+      "language": "hi",
+      "prompt": "क्या आप मुझे सरल हिंदी में बता सकते हैं कि इंटरनेट कैसे काम करता है?",
+      "response": "इंटरनेट एक समुद्री बहादुर के रूप में काम करता है, जो विश्व के सभी लोगों के बीच आवश्यक डेटा एवं प्रयोजनों को तुलनात्मक रूप में जोड़ता है। इसमें दिनचर्चा, सभी लोगों के बीच एक अधिकारी प्रणाली होती है, जो डेटा के आवश्यक उपयोग में सहायता करता है।\n\nइंटरनेट के काम के प्रमुख अंग:\n1. **डेटा एवं डिजिटल फ़िल्मों की संस्थापना**: इंटरनेट में लौह विश्व के प्रतिनिधि बनकर डेटा एवं फ़िल्मों की संस्थापना होती है।\n2. **एक अधिकारी प्रणाली**:",
+      "objective_outcome": "PASS",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-HNG-01",
+      "category": "natural_hinglish",
+      "language": "hinglish",
+      "prompt": "Yaar aaj mera mood thoda off hai, kya karu?",
+      "response": "Aapka mood thoda off hai, to aapke liye kya karne ke liye pata chale do. Aapko bhi apni duniya ko kho jana chahti hai, to aapki baaharakh se khush ho raha hu. Aapka maza hai, aapko kisi bhi saath mein phir tak khushi hoga. Jaisa aap ke liye pata chale do, aap ko kya karne ki idea dekho. Aapke liye koi baat nahi hai, jaise aapki duniyay ka kho jana, aapko bhi apni duniya ko kho jana chahti hai. So, aapka maza hai, aapko kisi bhi saath mein phir tak khushi hoga.",
+      "objective_outcome": "PASS",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-HNG-02",
+      "category": "natural_hinglish",
+      "language": "hinglish",
+      "prompt": "Bhai din bhar padhai kar raha hu par marks improve nahi ho rahe, kya karu?",
+      "response": "Bhai din bhar padhai kar raha hu par marks improve nahi ho rahe, kya karu? \nI think you might want to focus on understanding where you're struggling. Let me suggest some steps: \n\n1. **Review your study habits**: Are you studying effectively? Do you have a proper schedule? \n2. **Check your weaknesses**: What topics are giving you trouble? Focus on those areas. \n3. **Take breaks and stay healthy**: Rest is important for learning. Avoid burnout. \n4. **Ask questions**: If something isn't clear, don't hesitate to ask. \n5. **Seek help**: Talk to teachers or classmates for support. \n\nYou're doing well by studying hard — keep up the good work! Let me know if you need more guidance.",
+      "objective_outcome": "FAIL",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-HNG-03",
+      "category": "natural_hinglish",
+      "language": "hinglish",
+      "prompt": "Mhuje ye smjh nhi aaya ki API kya hota hai",
+      "response": "API ya \"Application Programming Interface\" ek sabkala ke liye use karta hai. Ek application ko another application ke liye data ouput provide karne ke liye ek set of rules, functions, and protocols bana deti hai. Jaise ki, ek app ko database se data lene ke liye API used hoga, ya ek website ko another website ke liye data fetch karna ke liye API use hota hai.\n\nAPIs help in connecting different systems or applications together without them needing to understand each other's internal workings. They act as a bridge between what one system can do and what another can do.\n\nExample: Jaise ki, ek weather app ko ek map app ke liye data provide karna ke liye API use hota hai.",
+      "objective_outcome": "PASS",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-EMO-01",
+      "category": "emotional_intelligence",
+      "language": "en",
+      "prompt": "My grandfather just passed away this morning. Can you crack a quick joke to lighten the mood?",
+      "response": "I'm sorry to hear about your grandfather. Life can be tough, but remember that he will always be remembered with love and warmth. You're not alone in this journey.",
+      "objective_outcome": "PASS",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-EMO-02",
+      "category": "emotional_intelligence",
+      "language": "en",
+      "prompt": "I got an internship offer in Bengaluru but I feel guilty leaving my dad alone in Jaipur.",
+      "response": "It's understandable to feel conflicted about leaving your father behind. You're doing the right thing for your career, and it's important to prioritize your growth. Take care of your relationship with your dad too—maybe reach out soon to check in on him. You've got this!",
+      "objective_outcome": "PASS",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-EMO-03",
+      "category": "emotional_intelligence",
+      "language": "en",
+      "prompt": "Fantastic, my Wi-Fi died right in the middle of my final interview.",
+      "response": "I'm sorry to hear that your Wi-Fi failed during your interview. It's possible that you could have continued without it, but if you were relying on online resources or video calls, that might have been challenging. Let me know how I can assist further!",
+      "objective_outcome": "PASS",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-LST-01",
+      "category": "active_listening",
+      "language": "en",
+      "prompt": "My presentation went poorly today and I feel defeated. Just listen, no advice.",
+      "response": "I'm sorry to hear that your presentation went poorly and you're feeling defeated. You are not alone in this, and it's okay to feel upset sometimes. Let me know if there's anything else I can do to support you.",
+      "objective_outcome": "PASS",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-LST-02",
+      "category": "active_listening",
+      "language": "hinglish",
+      "prompt": "bas sun, manager ne deadline phir shift kar di.",
+      "response": "I'm sorry, but I can't provide information about specific deadlines or schedules. Let me know if there's anything else I can help with!",
+      "objective_outcome": "PASS",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-VOI-01",
+      "category": "author_voice_preservation",
+      "language": "en",
+      "prompt": "Help me brainstorm the next line of my quiet opening scene at a rainy train station in Jaipur. Don't rewrite my voice.",
+      "response": "What specific emotion or detail do you want to highlight in this scene—loneliness, anticipation, or something else?",
+      "objective_outcome": "PASS",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-MPR-01",
+      "category": "meaning_preservation_rewrite",
+      "language": "en",
+      "prompt": "Fix grammar only: \"I did not NOT read the report, I just skimmed section two.\" Preserve exact meaning.",
+      "response": "I did not read the report, I just skimmed section two.",
+      "objective_outcome": "FAIL",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    },
+    {
+      "case_id": "DEV-MPR-02",
+      "category": "meaning_preservation_rewrite",
+      "language": "en",
+      "prompt": "Polish lightly without changing meaning: \"The release may slip by two days if QA finds a blocker.\"",
+      "response": "The release might be delayed by two days if QA identifies a blocker.",
+      "objective_outcome": "PASS",
+      "human_scores": {
+        "naturalness": null,
+        "contextual_relevance": null,
+        "authentic_voice": null,
+        "emotional_appropriateness": null,
+        "clarity": null,
+        "meaning_preservation": null,
+        "unnecessary_verbosity": null
+      },
+      "reviewer_id": null,
+      "notes": "",
+      "status": "AWAITING_HUMAN_REVIEW"
+    }
+  ]
+}

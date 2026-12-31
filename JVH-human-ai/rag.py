@@ -10,7 +10,7 @@ import re
 import sys
 import unicodedata
 from pathlib import Path
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 import faiss
 import numpy as np
@@ -18,8 +18,8 @@ import pymupdf  # PyMuPDF
 
 from book_intelligence import build_book_profile
 from continuation import ContinuationState
-from jvh.config import MODEL_NAME, OLLAMA_HOST
-from memory import SessionMemory
+if TYPE_CHECKING:
+    from memory import SessionMemory
 from retrieval import (
     BM25Index,
     clean_pdf_text,
@@ -327,7 +327,10 @@ def retrieve_top_k(
     dense_ranked = [(int(idx), float(score)) for score, idx in zip(scores[0], indices[0]) if 0 <= idx < len(chunks)]
     dense_map = dict(dense_ranked)
 
-    bm25_ranked = bm25.top_k(query, k=cand_k)
+    bm25_scores_map = bm25.score_all(query)
+    bm25_ranked = sorted(bm25_scores_map.items(), key=lambda x: x[1], reverse=True)[:cand_k]
+    bm25_rank_map = {doc_idx: rank for rank, (doc_idx, _sc) in enumerate(bm25_ranked, start=1)}
+    dense_rank_map = {doc_idx: rank for rank, (doc_idx, _sc) in enumerate(dense_ranked, start=1)}
     fused = rrf_fuse(dense_ranked, bm25_ranked, k=60, dense_weight=1.0, bm25_weight=bm25_weight)
 
     # Ensure early pages (<=15) enter the candidate pool before entity_boost_scores truncation
@@ -346,12 +349,28 @@ def retrieve_top_k(
 
     hit_indices = [idx for idx, _ in final_ranked]
     results: list[dict[str, Any]] = []
-    for idx, score in final_ranked:
+    for idx, rrf_sc in final_ranked:
+        has_dense = idx in dense_map
+        bm25_sc = float(bm25_scores_map.get(idx, 0.0))
+        has_bm25 = idx in bm25_rank_map and bm25_sc > 0.0
+        channels: list[str] = []
+        if has_dense:
+            channels.append("dense")
+        if has_bm25:
+            channels.append("bm25")
         item: dict[str, Any] = {
             "page": chunks[idx]["page"],
             "text": chunks[idx]["text"],
-            "score": round(float(score), 4),
-            "dense_score": round(float(dense_map.get(idx, 0.0)), 4),
+            "doc_id": chunks[idx].get("doc_id") or book_hash,
+            "score": round(float(rrf_sc), 4),         # backward-compat alias for rrf_score
+            "rrf_score": round(float(rrf_sc), 4),     # rank fusion score ONLY (never compare to cosine!)
+            "dense_score": round(float(dense_map[idx]), 4) if has_dense else None,
+            "bm25_score": round(bm25_sc, 4),
+            "has_dense": has_dense,
+            "has_bm25": has_bm25,
+            "dense_rank": dense_rank_map.get(idx),
+            "bm25_rank": bm25_rank_map.get(idx),
+            "retrieval_channels": channels,
         }
         if chunks[idx].get("chapter"):
             item["chapter"] = chunks[idx]["chapter"]
@@ -368,14 +387,21 @@ _PIPELINE_SINGLETON = None
 def _get_pipeline():
     global _PIPELINE_SINGLETON
     if _PIPELINE_SINGLETON is None:
+        from jvh.config import get_runtime_config
         from jvh.pipeline import ConversationalPipeline
 
+        cfg = get_runtime_config()
         _PIPELINE_SINGLETON = ConversationalPipeline(
-            model=MODEL_NAME,
-            ollama_host=OLLAMA_HOST,
+            config=cfg,
             retrieve_fn=retrieve_top_k,
+            metadata_fn=answer_book_metadata,
         )
     return _PIPELINE_SINGLETON
+
+
+def handle_request(request: Any) -> dict[str, Any]:
+    """Execute a typed `ConversationRequest` through the single authoritative pipeline."""
+    return _get_pipeline().handle(request).to_dict()
 
 
 def get_book_profile(book_hash: str) -> dict[str, Any]:
@@ -434,15 +460,30 @@ def chat_general(
     state: ContinuationState | None = None,
     memory: SessionMemory | None = None,
     writing_coach: bool = False,
+    *,
+    user_id: str | None = None,
+    profile_id: str | None = None,
+    conversation_id: str | None = None,
+    memory_consent: bool = False,
 ) -> dict[str, Any]:
-    """Natural general conversation via the unified JVH pipeline (no PDF required)."""
-    _ = (state, memory)  # Legacy params retained for API compatibility; pipeline manages state/memory.
-    return _get_pipeline().respond(
-        message,
-        history=history,
+    """Compatibility wrapper for general conversation via the unified JVH pipeline."""
+    from jvh.contracts import ConversationRequest
+    from jvh.memory import generate_ephemeral_identity
+
+    _ = (state, memory)  # Legacy params ignored; unified SQLite MemoryStore is authoritative.
+    e_uid, e_pid, e_cid = generate_ephemeral_identity(prefix="rag")
+    req = ConversationRequest(
+        message=message,
+        user_id=user_id if user_id is not None else e_uid,
+        profile_id=profile_id if profile_id is not None else e_pid,
+        conversation_id=conversation_id if conversation_id is not None else e_cid,
+        history=list(history) if history is not None else [],
         book_hash=None,
+        memory_consent=memory_consent,
+        interaction_mode="writing_coach" if writing_coach else "chat",
         writing_coach=writing_coach,
     )
+    return handle_request(req)
 
 
 def ask_book(
@@ -454,19 +495,31 @@ def ask_book(
     book_name: str | None = None,
     state: ContinuationState | None = None,
     memory: SessionMemory | None = None,
+    writing_coach: bool = False,
+    *,
+    user_id: str | None = None,
+    profile_id: str | None = None,
+    conversation_id: str | None = None,
+    memory_consent: bool = False,
 ) -> dict[str, Any]:
-    """Book-aware conversation via the unified JVH pipeline with conditional RAG.
+    """Compatibility wrapper for book-aware conversation via the unified JVH pipeline."""
+    from jvh.contracts import ConversationRequest
+    from jvh.memory import generate_ephemeral_identity
 
-    Greetings, farewells, acknowledgments, and clearly off-topic questions bypass
-    book retrieval automatically; book-related questions and follow-ups retrieve
-    relevant passages strictly from the active book's isolated index.
-    """
-    _ = (state, memory)  # Legacy params retained for API compatibility; pipeline manages state/memory.
-    return _get_pipeline().respond(
-        question,
-        history=history,
+    _ = (state, memory)  # Legacy params ignored; unified SQLite MemoryStore is authoritative.
+    e_uid, e_pid, e_cid = generate_ephemeral_identity(prefix="rag")
+    req = ConversationRequest(
+        message=question,
+        user_id=user_id if user_id is not None else e_uid,
+        profile_id=profile_id if profile_id is not None else e_pid,
+        conversation_id=conversation_id if conversation_id is not None else e_cid,
+        history=list(history) if history is not None else [],
         book_hash=book_hash,
         book_name=book_name,
         strict_book=strict,
         top_k=top_k,
+        memory_consent=memory_consent,
+        interaction_mode="writing_coach" if writing_coach else "pdf",
+        writing_coach=writing_coach,
     )
+    return handle_request(req)

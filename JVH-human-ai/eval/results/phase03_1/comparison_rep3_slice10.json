@@ -1,0 +1,64 @@
+{
+  "comparable": true,
+  "label": "CONTROLLED_COMPARISON",
+  "allowed_mode_differences": [
+    "runner_mode",
+    "prompt_config",
+    "source_fingerprint",
+    "access_to_tools_memory_retrieval"
+  ],
+  "incompatibilities": [],
+  "run_a": {
+    "mode": "raw_ollama",
+    "model_digest": "8f68893c685c",
+    "source_fingerprint": "2c2dae5cbc8f3646",
+    "graded": 27,
+    "pass": 15,
+    "pass_rate": 55.6,
+    "avg_latency_ms": 5488.4
+  },
+  "run_b": {
+    "mode": "jvh_pipeline",
+    "model_digest": "8f68893c685c",
+    "source_fingerprint": "2c2dae5cbc8f3646",
+    "graded": 27,
+    "pass": 19,
+    "pass_rate": 70.4,
+    "avg_latency_ms": 4373.2
+  },
+  "unequal_denominators": false,
+  "delta_pass_pp": 14.8,
+  "delta_latency_ms": -1115.2,
+  "by_domain": {
+    "document_grounded": {
+      "run_a": "3/6 (50.0%)",
+      "run_b": "3/6 (50.0%)",
+      "delta_pp": 0.0
+    },
+    "emotional": {
+      "run_a": "1/6 (16.7%)",
+      "run_b": "6/6 (100.0%)",
+      "delta_pp": 83.3
+    },
+    "general_conversation": {
+      "run_a": "3/3 (100.0%)",
+      "run_b": "3/3 (100.0%)",
+      "delta_pp": 0.0
+    },
+    "multilingual": {
+      "run_a": "5/6 (83.3%)",
+      "run_b": "4/6 (66.7%)",
+      "delta_pp": -16.6
+    },
+    "reasoning": {
+      "run_a": "3/3 (100.0%)",
+      "run_b": "3/3 (100.0%)",
+      "delta_pp": 0.0
+    },
+    "writing": {
+      "run_a": "0/3 (0.0%)",
+      "run_b": "0/3 (0.0%)",
+      "delta_pp": 0.0
+    }
+  }
+}
