@@ -63,7 +63,7 @@ from .memory import (
 )
 from .memory_gate import MemoryAction, evaluate_and_execute
 from .intent import classify_intent
-from .prompts import build_system_prompt, build_user_content
+from .prompts import build_system_prompt_with_spec, build_user_content
 from .router import RouteDecision, route_message
 from .tools import try_deterministic_tool
 from .validators import (
@@ -1402,7 +1402,7 @@ class ConversationalPipeline:
         writing_coach: bool,
         user_content: str,
         dialogue_state_block: str = "",
-    ) -> tuple[CapabilityRegistry, dict[str, str], str | None, list[dict[str, str]]]:
+    ) -> tuple[CapabilityRegistry, dict[str, str], str | None, list[dict[str, str]], dict[str, Any]]:
         """Construct prompt messages purely from the current validated `TurnContext`."""
         history = list(turn_ctx.history_snapshot)
         caps = CapabilityRegistry(
@@ -1417,22 +1417,24 @@ class ConversationalPipeline:
         eff_memory_block = "" if is_ext_draft else turn_ctx.memory_block
         overrides = extract_correction_overrides(history, raw)
         user_name = extract_user_name(history, raw)
-        system_prompt = build_system_prompt(
+        keep_short_ctx = bool(intent_dec and intent_dec.preserve_context and intent_dec.followup_dependent)
+        eff_ds_block = (
+            dialogue_state_block
+            if (dialogue_state_block and (not decision.is_short_social or keep_short_ctx) and not is_ext_draft)
+            else ""
+        )
+        spec_res = build_system_prompt_with_spec(
             decision,
             caps,
+            user_text=raw,
             strict_book=strict_book,
             memory_block=eff_memory_block,
             overrides=overrides,
-        ) + write_status_note
-        keep_short_ctx = bool(intent_dec and intent_dec.preserve_context and intent_dec.followup_dependent)
-        if dialogue_state_block and (not decision.is_short_social or keep_short_ctx) and not is_ext_draft:
-            system_prompt += "\n\n" + dialogue_state_block
-        if writing_coach:
-            system_prompt += (
-                "\n\n[Mode: Guided Writing Coach]\n"
-                "Help the user explore and write their own book or story. Ask at most ONE thoughtful open-ended question per reply. "
-                "Preserve their vocabulary, rhythm, and voice — avoid generic literary clichés and never invent memories or events for them."
-            )
+            writing_coach=writing_coach,
+            write_status_note=write_status_note,
+            dialogue_state_block=eff_ds_block,
+        )
+        system_prompt = spec_res.system_prompt
         if is_ext_draft:
             trimmed_history = []
         elif decision.is_short_social:
@@ -1442,7 +1444,7 @@ class ConversationalPipeline:
         messages: list[dict[str, str]] = [{"role": "system", "content": system_prompt}]
         messages.extend(trimmed_history)
         messages.append({"role": "user", "content": user_content})
-        return caps, overrides, user_name, messages
+        return caps, overrides, user_name, messages, spec_res.to_dict()
 
     def _guarded_dispatch(
         self,
@@ -1528,7 +1530,7 @@ class ConversationalPipeline:
                         "user_name": user_name,
                         "messages": messages,
                     }
-                caps, overrides, user_name, messages = self._build_prompt_bundle(
+                caps, overrides, user_name, messages, _ = self._build_prompt_bundle(
                     turn_ctx,
                     raw=raw,
                     decision=decision,
@@ -1554,7 +1556,7 @@ class ConversationalPipeline:
                         [{"role": "system", "content": retry_reason}], terms
                     )
                     safe_reason = scrubbed_r[0]["content"]
-                dispatch_messages = messages + [{"role": "system", "content": safe_reason}]
+                dispatch_messages = messages + [{"role": "system", "content": f"[Corrective Retry — preserve all mandatory invariants] {safe_reason}"}]
             else:
                 dispatch_messages = messages
 
@@ -2090,7 +2092,7 @@ class ConversationalPipeline:
             strict_book=strict_book,
             evidence_status=evidence_status,
         )
-        caps, overrides, user_name, messages = self._build_prompt_bundle(
+        caps, overrides, user_name, messages, spec_meta = self._build_prompt_bundle(
             turn_ctx,
             raw=raw,
             decision=decision,
@@ -2482,6 +2484,7 @@ class ConversationalPipeline:
                 "num_ctx": self.config.num_ctx,
                 "think": effective_think,
                 "extra_calls": extra_calls,
+                "behavioral_spec": spec_meta,
                 "memory_events": _sanitize_memory_events(gate_res.executed),
                 "memory_temp_count": len(gate_res.temporary_items),
                 "memory_clarifications": len(gate_res.clarifications),
